@@ -447,6 +447,9 @@ test("Settings, Usage shows credits, robot time and data credits, and only what 
   const widths = periods.map((row) => parseFloat((row.querySelector(".ps-usage-bar i") as HTMLElement).style.width))
   expect(widths[0]).toBeCloseTo((4320 / (4320 + 138000)) * 100, 3)
   expect(widths[1]).toBeCloseTo((50700 / (50700 + 138000)) * 100, 3)
+  expect(page().querySelector("[data-usage-rule]")?.textContent).toBe(
+    "Robot time counts only while the robot is moving.",
+  )
   expect(page().textContent).toContain("Credits are added by Physical Systems for now.")
   expect(page().textContent).toContain("+230 credits added this week")
   expect(page().textContent).toContain("46 min of accepted demonstrations earned 3 h 50 min of robot time")
@@ -457,7 +460,7 @@ test("Settings, Usage shows credits, robot time and data credits, and only what 
   )
   expect(page().textContent).not.toContain("Credits are added by Physical Systems for now.")
   expect(page().querySelectorAll(".ps-usage-period")).toHaveLength(1)
-  expect(page().textContent).toContain("No robot is running.")
+  expect(page().textContent).toContain("Nothing is being counted right now.")
   expect(page().querySelector(".ps-usage-balance")?.textContent).toBe("-12 creditsno robot time left")
   await show("window.__fixture.usage.mode = 'unavailable'")
   expect(page().textContent).toContain("Usage is not available yet.")

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, expect, jest, test } from "bun:test"
 import { createUsageAccount, createUsageReporter, usageRequest } from "./usage-account"
+import { usageService } from "./usage-service-fixture"
 
 afterEach(() => {
   jest.useRealTimers()
@@ -133,100 +134,132 @@ test("only the account's own usage reads and robot-time reports may be sent", ()
 const settle = async () => {
   for (const _ of Array.from({ length: 20 })) await Promise.resolve()
 }
-
-test("a run is reported as one session: opened, reported once a minute, ended", async () => {
+/** Lets the clock run, a second at a time. */
+const pass = async (seconds: number) => {
+  for (const _ of Array.from({ length: seconds })) {
+    jest.advanceTimersByTime(1_000)
+    await settle()
+  }
+}
+const begin = () => {
   jest.useFakeTimers()
-  const shared = account((_method, path) => (path.endsWith("/sessions") ? { session: { id: "session-a" } } : {}))
-  const reporter = createUsageReporter({ account: shared })
-  reporter.start("Norbert 1.2")
-  reporter.start("Norbert 1.2")
-  await settle()
-  expect(shared.calls).toEqual(["POST /api/usage/desktop/sessions"])
-  expect(shared.bodies[0]).toMatchObject({ label: "Norbert 1.2" })
-  expect(usageRequest("POST", "/api/usage/desktop/sessions", shared.bodies[0])).toBe(true)
-  jest.advanceTimersByTime(59_000)
-  await settle()
-  expect(shared.calls).toHaveLength(1)
-  jest.advanceTimersByTime(1_000)
-  await settle()
-  jest.advanceTimersByTime(60_000)
-  await settle()
-  expect(shared.calls.slice(1)).toEqual([
-    "POST /api/usage/desktop/sessions/session-a/report",
-    "POST /api/usage/desktop/sessions/session-a/report",
+  jest.setSystemTime(new Date("2026-12-16T09:00:00.000Z"))
+}
+
+test("moving time is billed exactly: a session opens once a minute waits, reports each minute and ends when counted", async () => {
+  begin()
+  const usage = usageService()
+  const reporter = createUsageReporter({ account: usage.account })
+  reporter.add("Norbert 1.2", 30)
+  await pass(20)
+  expect(usage.calls).toEqual([])
+  reporter.add("Norbert 1.2", 100)
+  await pass(1)
+  expect(usage.calls).toEqual(["POST /api/usage/desktop/sessions"])
+  expect([...usage.sessions.values()][0]).toMatchObject({ label: "Norbert 1.2" })
+  await pass(140)
+  expect(usage.calls.slice(1)).toEqual([
+    "POST /api/usage/desktop/sessions/session-1/report",
+    "POST /api/usage/desktop/sessions/session-1/report",
+    "POST /api/usage/desktop/sessions/session-1/end",
   ])
-  reporter.stop()
-  reporter.stop()
-  await settle()
-  expect(shared.calls.slice(3)).toEqual(["POST /api/usage/desktop/sessions/session-a/end"])
-  jest.advanceTimersByTime(180_000)
-  await settle()
-  expect(shared.calls).toHaveLength(4)
+  expect(usage.counted()).toBe(130)
+  expect(usage.open()).toBe(0)
+  await pass(300)
+  expect(usage.calls).toHaveLength(4)
+  reporter.dispose()
 })
 
-// 409: closed after ten quiet minutes. 404: the session belongs to the account used before a switch.
-for (const status of [409, 404])
-  test(`a session refused with ${status} continues in a new one, and another model starts its own`, async () => {
-    jest.useFakeTimers()
-    const opened: string[] = []
-    const shared = account((_method, path, body) => {
-      if (path.endsWith("/sessions")) {
-        opened.push((body as { requestId: string }).requestId)
-        return { session: { id: `session-${opened.length}` } }
-      }
-      if (path === "/api/usage/desktop/sessions/session-1/report") throw failure(status)
-      return {}
-    })
-    const reporter = createUsageReporter({ account: shared })
-    reporter.start("Norbert 1.2")
-    await settle()
-    jest.advanceTimersByTime(60_000)
-    await settle()
-    jest.advanceTimersByTime(60_000)
-    await settle()
-    expect(shared.calls).toEqual([
-      "POST /api/usage/desktop/sessions",
-      "POST /api/usage/desktop/sessions/session-1/report",
-      "POST /api/usage/desktop/sessions",
-      "POST /api/usage/desktop/sessions/session-2/report",
-    ])
-    expect(new Set(opened).size).toBe(2)
-    reporter.start("Norbert 1.1")
-    await settle()
-    expect(shared.calls.slice(4)).toEqual([
-      "POST /api/usage/desktop/sessions/session-2/end",
-      "POST /api/usage/desktop/sessions",
-    ])
-    expect(shared.bodies.at(-1)).toMatchObject({ label: "Norbert 1.1" })
-    reporter.dispose()
-  })
+test("less than a minute waits until the run ends, then is billed at once", async () => {
+  begin()
+  const usage = usageService()
+  const reporter = createUsageReporter({ account: usage.account })
+  reporter.add("Norbert 1.2", 12.5)
+  reporter.add("Norbert 1.2", 8)
+  await pass(120)
+  expect(usage.calls).toEqual([])
+  reporter.flush()
+  await pass(30)
+  expect(usage.counted()).toBe(20)
+  expect(usage.calls).toEqual(["POST /api/usage/desktop/sessions", "POST /api/usage/desktop/sessions/session-1/end"])
+  reporter.flush()
+  await pass(30)
+  expect(usage.calls).toHaveLength(2)
+})
 
-test("failed reports never surface: the same session is asked for again and stopping still works", async () => {
-  jest.useFakeTimers()
-  let online = false
-  const shared = account((_method, path) => {
-    if (!online) throw failure(503)
-    return path.endsWith("/sessions") ? { session: { id: "session-a" } } : {}
-  })
-  const reporter = createUsageReporter({ account: shared })
-  reporter.start("Norbert 1.2")
+test("a session the service closed after ten quiet minutes continues in a new one, and nothing is counted twice", async () => {
+  begin()
+  const usage = usageService()
+  const reporter = createUsageReporter({ account: usage.account })
+  reporter.add("Norbert 1.2", 200)
+  await pass(61)
+  expect(usage.counted()).toBe(60)
+  usage.state.down = true
+  await pass(11 * 60)
+  usage.state.down = false
+  await pass(200)
+  expect(usage.counted()).toBe(200)
+  expect(usage.sessions.size).toBe(2)
+  expect(usage.open()).toBe(0)
+  reporter.dispose()
+})
+
+test("after a switch of account the old session answers 404 and what is left is counted under the new account", async () => {
+  begin()
+  const usage = usageService()
+  const reporter = createUsageReporter({ account: usage.account })
+  reporter.add("Norbert 1.2", 150)
+  await pass(61)
+  usage.state.account = "account-b"
+  await pass(200)
+  expect([usage.counted("account-a"), usage.counted("account-b")]).toEqual([60, 90])
+  reporter.dispose()
+})
+
+test("a call that comes late counts too much once; the overshoot is taken off the next time", async () => {
+  begin()
+  const usage = usageService()
+  const reporter = createUsageReporter({ account: usage.account })
+  reporter.add("Norbert 1.2", 70)
+  await pass(69)
+  usage.state.down = true
+  await pass(10)
+  usage.state.down = false
+  await pass(30)
+  expect(usage.counted()).toBeGreaterThan(70)
+  reporter.add("Norbert 1.1", 100)
+  await pass(200)
+  expect(usage.counted()).toBe(170)
+  expect([...usage.sessions.values()].at(-1)).toMatchObject({ label: "Norbert 1.1" })
+})
+
+test("failures never surface and are retried after a pause; dropping ends the open session", async () => {
+  begin()
+  const usage = usageService()
+  usage.state.down = true
+  const reporter = createUsageReporter({ account: usage.account })
+  reporter.add("Norbert 1.2", 90)
+  await pass(60)
+  // One attempt, then one every 15 seconds.
+  expect(usage.calls.length).toBeLessThanOrEqual(5)
+  usage.state.down = false
+  await pass(16)
+  expect(usage.open()).toBe(1)
+  reporter.drop()
   await settle()
-  jest.advanceTimersByTime(60_000)
-  await settle()
-  expect(shared.calls).toEqual(["POST /api/usage/desktop/sessions", "POST /api/usage/desktop/sessions"])
-  expect(shared.bodies[1]).toEqual(shared.bodies[0])
-  online = true
-  jest.advanceTimersByTime(60_000)
-  await settle()
-  online = false
-  jest.advanceTimersByTime(60_000)
-  await settle()
-  expect(shared.calls.slice(2)).toEqual([
-    "POST /api/usage/desktop/sessions",
-    "POST /api/usage/desktop/sessions/session-a/report",
-  ])
-  expect(shared.bodies[2]).toEqual(shared.bodies[0])
-  reporter.stop()
-  await settle()
-  expect(shared.calls.at(-1)).toBe("POST /api/usage/desktop/sessions/session-a/end")
+  expect(usage.calls.at(-1)).toBe("POST /api/usage/desktop/sessions/session-1/end")
+  expect(usage.open()).toBe(0)
+  const calls = usage.calls.length
+  await pass(300)
+  expect(usage.calls).toHaveLength(calls)
+  for (const [label, seconds] of [
+    ["", 10],
+    ["Norbert 1.2", 0],
+    ["Norbert 1.2", -5],
+    ["Norbert 1.2", Number.NaN],
+  ] as const)
+    reporter.add(label, seconds)
+  reporter.flush()
+  await pass(30)
+  expect(usage.calls).toHaveLength(calls)
 })

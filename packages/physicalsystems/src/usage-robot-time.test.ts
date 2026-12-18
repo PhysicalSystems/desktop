@@ -1,118 +1,185 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, expect, jest, test } from "bun:test"
+import type { LeLabRun } from "./lelab"
 import type { ModelAccountState } from "./model-account-types"
+import { createUsageReporter } from "./usage-account"
 import { createRobotTime, robotModelName } from "./usage-robot-time"
+import { usageService } from "./usage-service-fixture"
 
 afterEach(() => {
   jest.useRealTimers()
 })
 
 const settle = async () => {
-  for (let index = 0; index < 5; index++) await Promise.resolve()
+  for (const _ of Array.from({ length: 20 })) await Promise.resolve()
 }
-
-// LeLab's run phase and the chosen model as the watcher sees them, and what it asked the reporter to do.
-function setup(phases: (string | undefined | Error)[], model: () => string | undefined = () => "Norbert 1.2") {
-  const reports: string[] = []
-  const reads = { count: 0 }
-  const time = createRobotTime({
-    async phase() {
-      const value = phases[Math.min(reads.count++, phases.length - 1)]
-      if (value instanceof Error) throw value
-      return value
-    },
-    model,
-    reporter: {
-      start: (label) => reports.push(`start ${label}`),
-      stop: () => reports.push("stop"),
-      dispose: () => reports.push("dispose"),
-    },
-    intervalMs: 1_000,
-  })
-  const tick = async (times = 1) => {
-    for (let index = 0; index < times; index++) {
-      jest.advanceTimersByTime(1_000)
-      await settle()
-    }
-  }
-  return { time, reports, reads, tick }
-}
-
-test("a run is robot time from armed until it stops, reported once under the model it started with", async () => {
-  jest.useFakeTimers()
-  let model = "Norbert 1.2"
-  const run = setup(
-    ["idle", "preparing", "armed", "moving", "holding", "takeover", "going_back", "stopped", "idle"],
-    () => model,
-  )
-  await settle()
-  await run.tick()
-  expect(run.reports).toEqual([])
-  await run.tick()
-  expect(run.reports).toEqual(["start Norbert 1.2"])
-  model = "Norbert 1.3"
-  await run.tick(4)
-  expect(run.reports).toEqual(["start Norbert 1.2"])
-  await run.tick(2)
-  expect(run.reports).toEqual(["start Norbert 1.2", "stop"])
-  run.time.dispose()
-  expect(run.reports.at(-1)).toBe("dispose")
-})
-
-test("a fault and a phase this client does not know end the session", async () => {
-  jest.useFakeTimers()
-  for (const ending of ["fault", "calibrating"]) {
-    const run = setup(["moving", ending])
+/** Lets the clock run, a second at a time. */
+const pass = async (seconds: number) => {
+  for (const _ of Array.from({ length: seconds })) {
+    jest.advanceTimersByTime(1_000)
     await settle()
-    await run.tick()
-    expect(run.reports).toEqual(["start Norbert 1.2", "stop"])
-    run.time.dispose()
   }
+}
+const begin = () => {
+  jest.useFakeTimers()
+  jest.setSystemTime(new Date("2026-12-16T09:00:00.000Z"))
+  return Date.now()
+}
+
+/**
+ * A LeLab run on the test's clock: segments of a phase, LeLab's `moving` flag, and whether the policy
+ * moves the arms (only that grows `moved_seconds`, as in LeLab). After the last segment the run is stopped.
+ */
+function lelab(segments: [seconds: number, phase: string, policy: boolean][], runId = "run-a") {
+  const start = Date.now()
+  const reads = { count: 0 }
+  const run = async (): Promise<LeLabRun> => {
+    reads.count++
+    let elapsed = (Date.now() - start) / 1000
+    let moved = 0
+    for (const [seconds, phase, policy] of segments) {
+      const spent = Math.min(elapsed, seconds)
+      if (policy) moved += spent
+      if (elapsed < seconds) return { phase, runId, movedSeconds: moved }
+      elapsed -= seconds
+    }
+    return { phase: "stopped", runId, movedSeconds: moved }
+  }
+  return { run, reads }
+}
+
+/** Bursts as a pedal gives them: the policy moves for `on` seconds, then the plan stands still for `off`. */
+const bursts = (count: number, on: number, off: number) =>
+  Array.from({ length: count }).flatMap((): [number, string, boolean][] => [
+    [on, "moving", true],
+    [off, "armed", false],
+  ])
+
+function fakeReporter() {
+  const log: string[] = []
+  return {
+    log,
+    added: () =>
+      log.filter((item) => item.startsWith("add ")).reduce((sum, item) => sum + Number(item.split(" ").at(-1)), 0),
+    add: (label: string, seconds: number) => log.push(`add ${label} ${seconds}`),
+    flush: () => log.push("flush"),
+    drop: () => log.push("drop"),
+    dispose: () => log.push("dispose"),
+  }
+}
+
+test("a run armed for ten minutes that moves three minutes bills 180 seconds", async () => {
+  begin()
+  const usage = usageService()
+  const run = lelab([[20, "preparing", false], [300, "armed", false], ...bursts(36, 5, 5), [300, "armed", false]])
+  const time = createRobotTime({
+    run: run.run,
+    model: () => "Norbert 1.2",
+    reporter: createUsageReporter({ account: usage.account }),
+  })
+  await settle()
+  await pass(320)
+  // Standing still is not robot time: nothing is opened while the robot waits.
+  expect(usage.calls).toEqual([])
+  await pass(360)
+  await pass(300)
+  expect(usage.counted()).toBe(180)
+  // No session is held open while the robot stands still after its last move.
+  expect(usage.open()).toBe(0)
+  await pass(120)
+  expect(usage.counted()).toBe(180)
+  time.dispose()
 })
 
-test("LeLab not answering for a minute ends the session; a shorter gap does not", async () => {
-  jest.useFakeTimers()
-  const gap = setup(["moving", undefined, new Error("timeout"), undefined, "moving"])
+test("takeover and going back bill nothing, even while LeLab moves the arms for them", async () => {
+  begin()
+  const usage = usageService()
+  const run = lelab([
+    [60, "takeover", false],
+    [90, "going_back", false],
+    [30, "moving", true],
+    [120, "takeover", false],
+  ])
+  const time = createRobotTime({
+    run: run.run,
+    model: () => "Norbert 1.2",
+    reporter: createUsageReporter({ account: usage.account }),
+  })
   await settle()
-  await gap.tick(5)
-  expect(gap.reports).toEqual(["start Norbert 1.2"])
-  gap.time.dispose()
-  const gone = setup(["moving", undefined])
-  await settle()
-  await gone.tick(3)
-  expect(gone.reports).toEqual(["start Norbert 1.2"])
-  await gone.tick()
-  expect(gone.reports).toEqual(["start Norbert 1.2", "stop"])
-  gone.time.dispose()
+  await pass(150)
+  expect(usage.calls).toEqual([])
+  await pass(400)
+  expect(usage.counted()).toBe(30)
+  time.dispose()
 })
 
-test("signed out or without a chosen model, LeLab is not read and a running session ends", async () => {
-  jest.useFakeTimers()
-  const none = setup(["moving"], () => undefined)
+test("a restarted app counts from what it sees first; a new run counts from zero; a jumping counter is held", async () => {
+  begin()
+  let answer: LeLabRun = { phase: "armed", runId: "run-a", movedSeconds: 48 }
+  const reporter = fakeReporter()
+  const time = createRobotTime({ run: async () => answer, model: () => "Norbert 1.2", reporter })
   await settle()
-  await none.tick(3)
-  expect(none.reads.count).toBe(0)
-  expect(none.reports).toEqual([])
-  none.time.dispose()
+  await pass(2)
+  expect(reporter.log).toEqual([])
+  answer = { ...answer, movedSeconds: 49.5 }
+  await pass(2)
+  expect(reporter.log).toEqual(["add Norbert 1.2 1.5"])
+  answer = { phase: "moving", runId: "run-b", movedSeconds: 1 }
+  await pass(2)
+  answer = { ...answer, movedSeconds: 900 }
+  await pass(2)
+  expect(reporter.log.slice(1)).toEqual(["add Norbert 1.2 1", "add Norbert 1.2 3"])
+  answer = { ...answer, movedSeconds: 10 }
+  await pass(2)
+  expect(reporter.log).toHaveLength(3)
+  time.dispose()
+})
+
+test("LeLab is read every 2 seconds while a run is on and every 15 otherwise; a run that ends is billed at once", async () => {
+  begin()
+  const run = lelab([
+    [30, "armed", false],
+    [30, "moving", true],
+  ])
+  const reporter = fakeReporter()
+  const time = createRobotTime({ run: run.run, model: () => "Norbert 1.2", reporter })
+  await settle()
+  await pass(60)
+  expect(run.reads.count).toBe(31)
+  expect(reporter.added()).toBe(30)
+  expect(reporter.log.at(-1)).toBe("flush")
+  await pass(60)
+  expect(run.reads.count).toBe(35)
+  time.dispose()
+  expect(reporter.log.at(-1)).toBe("dispose")
+})
+
+test("LeLab not answering for half a minute bills what was measured; signing out drops it and stops reading", async () => {
+  begin()
+  let answer: LeLabRun | undefined = { phase: "moving", runId: "run-a", movedSeconds: 0 }
   let model: string | undefined = "Norbert 1.2"
-  const signOut = setup(["moving"], () => model)
+  let reads = 0
+  const reporter = fakeReporter()
+  const time = createRobotTime({
+    run: async () => (reads++, answer),
+    model: () => model,
+    reporter,
+  })
   await settle()
+  answer = { phase: "moving", runId: "run-a", movedSeconds: 10 }
+  await pass(10)
+  answer = undefined
+  await pass(28)
+  expect(reporter.log.filter((item) => item === "flush")).toEqual([])
+  await pass(4)
+  expect(reporter.log.filter((item) => item === "flush").length).toBeGreaterThan(0)
   model = undefined
-  await signOut.tick(2)
-  expect(signOut.reports).toEqual(["start Norbert 1.2", "stop"])
-  expect(signOut.reads.count).toBe(1)
-  signOut.time.dispose()
-})
-
-test("disposing ends the run's session and stops checking", async () => {
-  jest.useFakeTimers()
-  const run = setup(["moving"])
-  await settle()
-  run.time.dispose()
-  const reads = run.reads.count
-  await run.tick(3)
-  expect(run.reports).toEqual(["start Norbert 1.2", "stop", "dispose"])
-  expect(run.reads.count).toBe(reads)
+  await pass(16)
+  expect(reporter.log.at(-1)).toBe("drop")
+  const read = reads
+  await pass(120)
+  expect(reads).toBe(read)
+  time.dispose()
 })
 
 test("the label is the chosen version's display name while signed in", () => {

@@ -92,6 +92,9 @@ export function UsageSettings() {
                     left={ready().summary.balance.seconds}
                   />
                 </div>
+                <p class="ps-usage-plain" data-usage-rule>
+                  {language.t("physicalsystems.usage.robotTime")}
+                </p>
                 <Show when={!ready().purchases}>
                   <p class="ps-usage-plain">{language.t("physicalsystems.usage.credits.added")}</p>
                 </Show>

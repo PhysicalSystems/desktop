@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-// Robot time: while LeLab runs a policy and a robot model is chosen, the usage reporter counts it.
-// LeLab is only read, one GET at a time. Nothing here can start, stop, delay or steer a robot, and
-// nothing on the robot waits for it.
+// Robot time: the seconds LeLab's policy moved the arms while a robot model is chosen. LeLab is only
+// read, one GET at a time. Nothing here can start, stop, delay or steer a robot, and nothing on the
+// robot waits for it.
+import type { LeLabRun } from "./lelab"
 import type { ModelAccountState } from "./model-account-types"
 
-/** The run phases in which the robot is engaged under the model: from armed until the run stops. */
-export const ROBOT_TIME_PHASES: readonly string[] = ["armed", "moving", "holding", "takeover", "going_back"]
-const CHECK_MS = 15_000
-/** LeLab not answering this many checks in a row (about a minute) ends the run's session. */
-const MISSES = 4
+/** LeLab's phases while a run is on. It is read every 2 seconds then, every 15 seconds otherwise. */
+export const RUN_ON_PHASES: readonly string[] = ["preparing", "armed", "moving", "holding", "takeover", "going_back"]
+const ON_MS = 2_000
+const OFF_MS = 15_000
+/** LeLab not answering this long: what was measured is billed without waiting for the run to end. */
+const BLIND_MS = 30_000
 
 /** The chosen version's display name, the label robot time is reported under. */
 export function robotModelName(state: ModelAccountState) {
@@ -18,57 +20,71 @@ export function robotModelName(state: ModelAccountState) {
 }
 
 /**
- * Checks LeLab's run every 15 seconds while a model is chosen, and starts the reporter when a run is
- * engaged and stops it when the run ends. The label stays the one the run started under.
+ * Measures robot time from LeLab's `moved_seconds`, which grows only while the policy moves the arms:
+ * standing still, holding, takeover and going back add nothing. Each new run counts from zero; the
+ * first answer after starting or signing in is where counting begins, so a restarted app never bills
+ * moves it did not see. The reporter bills what is measured.
  */
 export function createRobotTime(input: {
-  /** LeLab's policy-run phase, or undefined when LeLab cannot be read. */
-  phase(): Promise<string | undefined>
+  /** LeLab's policy run, or undefined when LeLab cannot be read. */
+  run(): Promise<LeLabRun | undefined>
   /** The chosen model's display name while signed in; undefined otherwise. */
   model(): string | undefined
-  reporter: { start(label: string): void; stop(): void; dispose(): void }
-  intervalMs?: number
+  reporter: { add(label: string, seconds: number): void; flush(): void; drop(): void; dispose(): void }
 }) {
-  let reporting = false
-  let checking = false
+  /** The last answer counted from. */
+  let seen: { runId?: string; moved: number; at: number } | undefined
+  let on = false
+  let blindSince: number | undefined
   let disposed = false
-  let misses = 0
-  const end = () => {
-    misses = 0
-    if (!reporting) return
-    reporting = false
-    input.reporter.stop()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const schedule = () => {
+    if (disposed) return
+    timer = setTimeout(() => void check(), on ? ON_MS : OFF_MS)
+    timer.unref?.()
+  }
+  const forget = () => {
+    if (seen) input.reporter.drop()
+    seen = undefined
+    on = false
+    blindSince = undefined
   }
   async function check() {
-    if (checking || disposed) return
     // Signed out or no model: LeLab is not read at all.
-    if (!input.model()) return end()
-    checking = true
-    const phase = await input.phase().catch(() => undefined)
-    checking = false
-    const label = input.model()
-    if (disposed) return
-    if (!label) return end()
-    if (phase === undefined) {
-      if (reporting && ++misses >= MISSES) end()
-      return
+    if (!input.model()) {
+      forget()
+      return schedule()
     }
-    misses = 0
-    // A phase this client does not know is not robot time.
-    if (!ROBOT_TIME_PHASES.includes(phase)) return end()
-    if (reporting) return
-    reporting = true
-    input.reporter.start(label)
+    const run = await input.run().catch(() => undefined)
+    if (disposed) return
+    const label = input.model()
+    if (!label) {
+      forget()
+      return schedule()
+    }
+    const now = Date.now()
+    if (!run) {
+      blindSince ??= now
+      if (now - blindSince >= BLIND_MS) input.reporter.flush()
+      return schedule()
+    }
+    blindSince = undefined
+    if (seen) {
+      const moved = run.runId === seen.runId ? run.movedSeconds - seen.moved : run.movedSeconds
+      // Never more than the time that passed since the last answer: a counter that jumps is not believed.
+      const seconds = Math.min(Math.max(moved, 0), (now - seen.at) / 1000 + 1)
+      if (seconds > 0) input.reporter.add(label, seconds)
+    }
+    seen = { runId: run.runId, moved: run.movedSeconds, at: now }
+    on = RUN_ON_PHASES.includes(run.phase)
+    if (!on) input.reporter.flush()
+    schedule()
   }
-  const timer = setInterval(() => void check(), input.intervalMs ?? CHECK_MS)
-  timer.unref?.()
   void check()
   return {
-    check,
     dispose() {
       disposed = true
-      clearInterval(timer)
-      end()
+      clearTimeout(timer)
       input.reporter.dispose()
     },
   }

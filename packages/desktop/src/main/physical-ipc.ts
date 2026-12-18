@@ -3,7 +3,7 @@ import { join } from "node:path"
 import { app, BrowserWindow, dialog, ipcMain, safeStorage } from "electron"
 import type { IpcMainInvokeEvent } from "electron"
 import { trustedRenderer } from "../../../physicalsystems/src/renderer-authority"
-import { createLeLabCameraClient, leLabRunPhase } from "../../../physicalsystems/src/lelab"
+import { createLeLabCameraClient, leLabRun } from "../../../physicalsystems/src/lelab"
 import type { LeLabConnection, LeLabFrameRequest } from "../../../physicalsystems/src/lelab-types"
 import {
   previewLegacyImport,
@@ -187,10 +187,10 @@ export function registerPhysicalIpc(deps: { physical: PhysicalHost; updater: Upd
     if (result.ok) leLabAddress = result.value.url
     return result
   })
-  // While LeLab runs a policy under the chosen model, its robot time is reported to the account.
+  // The time LeLab's policy moves the arms under the chosen model is reported to the account as robot time.
   // LeLab is only read; a failed report or an empty balance never reaches the robot.
   const robotTime = createRobotTime({
-    phase: () => leLabRunPhase(leLabAddress),
+    run: () => leLabRun(leLabAddress),
     model: () => (account.snapshot().status === "signed_in" ? robotModelName(models.snapshot()) : undefined),
     reporter: createUsageReporter({ account }),
   })
