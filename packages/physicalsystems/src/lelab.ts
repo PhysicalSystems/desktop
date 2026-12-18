@@ -175,3 +175,21 @@ function get(base: string, path: string, type: string, limit: number, signal: Ab
     req.end()
   })
 }
+
+// The run answer carries the run's whole timeline, so it is allowed to be larger than the camera list.
+const RUN_LIMIT = 4 * 1024 * 1024
+
+/**
+ * The phase of LeLab's policy run, read with one GET, or undefined when no LeLab on this computer
+ * answers with one. Reading it changes nothing in LeLab.
+ */
+export async function leLabRunPhase(address: unknown, options: { timeoutMs?: number } = {}) {
+  try {
+    const url = loopbackURL(address)
+    const body = await get(url, "/policy-run", "application/json", RUN_LIMIT, AbortSignal.timeout(options.timeoutMs ?? 5_000))
+    const data: unknown = JSON.parse(body.toString("utf8"))
+    return record(data) && identifier(data.phase) ? data.phase : undefined
+  } catch {
+    return undefined
+  }
+}

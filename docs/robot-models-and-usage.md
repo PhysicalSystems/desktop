@@ -36,14 +36,28 @@ anything malformed, the gauge is hidden and the page says usage is not available
 
 ## Reporting robot time
 
-`createUsageReporter` in `packages/physicalsystems/src/usage-account.ts` opens a
-session per run under a model, reports about once a minute, ends it when the run stops
-and starts a new session after `409 session_ended`. Reporting never throws and nothing
-waits for it, so a failed report or an empty balance cannot block, delay or stop a
-robot.
+While LeLab runs a policy and a robot model is chosen, the main process reports the
+robot time to the account (`packages/physicalsystems/src/usage-robot-time.ts`):
 
-It is not connected yet: this app does not know when a policy runs. Connecting it needs
-a read-only signal of a running policy, such as LeLab's `GET /policy-run`.
+- Every 15 seconds it reads LeLab's `GET /policy-run`, at the address the camera panel
+  last reached (`http://127.0.0.1:8000` until then), and only while the desktop account
+  is signed in and a version is chosen. Signed out or with no model, LeLab is not read.
+- A run is robot time from `armed` until it stops: `armed`, `moving`, `holding`,
+  `takeover` and `going_back`. `idle`, `preparing`, `stopped`, `fault` and phases this
+  client does not know are not.
+- One session per run, labelled with the chosen version's display name when the run
+  started (`Norbert 1.2`). A session is ended when the run ends, when the account signs
+  out, or when LeLab has not answered for about a minute.
+
+`createUsageReporter` in `packages/physicalsystems/src/usage-account.ts` opens that
+session, reports about once a minute and ends it. After `409 session_ended` (ten quiet
+minutes) or `404` (a session of the account used before a switch) it opens a new one.
+Reporting never throws and nothing waits for it, so a failed report or an empty balance
+cannot block, delay or stop a robot. LeLab is only read: the app never posts to it.
+When the app quits mid-run, the server closes the session at its last report.
+
+The app cannot tell whether LeLab's policy is the chosen model: `/policy-run` names a
+job, not a released version. Every engaged run counts under the chosen version.
 
 ## Credentials and requests
 
@@ -57,6 +71,7 @@ session calls of the account's own usage; recording credits stays on the website
 `model-account.test.ts`, `usage-account.test.ts` and `desktop-account.test.ts` cover the
 merged version list, following the newest version, malformed answers, the usage summary
 and its unavailable states, the reporter's session lifecycle and the request allowlist.
+`usage-robot-time.test.ts` covers which phases count, LeLab not answering, signing out
+and the label; `lelab.test.ts` covers the bounded, GET-only read of the run phase.
 `test-browser/physicalsystems-project-flow.test.ts` drives the menu, the gauge and the
-Usage page through the real components with inert bridges. The usage routes were not
-deployed when this was written, so nothing here was checked against the live service.
+Usage page through the real components with inert bridges.

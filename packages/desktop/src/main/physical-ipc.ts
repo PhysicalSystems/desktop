@@ -3,7 +3,7 @@ import { join } from "node:path"
 import { app, BrowserWindow, dialog, ipcMain, safeStorage } from "electron"
 import type { IpcMainInvokeEvent } from "electron"
 import { trustedRenderer } from "../../../physicalsystems/src/renderer-authority"
-import { createLeLabCameraClient } from "../../../physicalsystems/src/lelab"
+import { createLeLabCameraClient, leLabRunPhase } from "../../../physicalsystems/src/lelab"
 import type { LeLabConnection, LeLabFrameRequest } from "../../../physicalsystems/src/lelab-types"
 import {
   previewLegacyImport,
@@ -19,7 +19,8 @@ import { createDesktopWorkcellAccount } from "./workcell-account"
 import { createCredentialVault } from "../../../physicalsystems/src/credentials"
 import { createProjectWorkcells } from "../../../physicalsystems/src/workcell-project"
 import { createWorkcellSync } from "../../../physicalsystems/src/workcell-sync"
-import { createUsageAccount } from "../../../physicalsystems/src/usage-account"
+import { createUsageAccount, createUsageReporter } from "../../../physicalsystems/src/usage-account"
+import { createRobotTime, robotModelName } from "../../../physicalsystems/src/usage-robot-time"
 import { createDesktopConversationAccount } from "./conversation-account"
 import { conversationRequestFailure } from "../../../physicalsystems/src/conversation-account"
 import { workcellRequestFailure } from "../../../physicalsystems/src/workcell-account"
@@ -179,13 +180,25 @@ export function registerPhysicalIpc(deps: { physical: PhysicalHost; updater: Upd
     lelabClients.set(event.sender.id, { client, clear })
     return client
   }
-  ipcMain.handle("physicalsystems:lelab-discover", (event, input: LeLabConnection) =>
-    lelabClient(event).discover(input),
-  )
+  // Robot time is read from the LeLab the camera panel last reached, LeLab's own address until then.
+  let leLabAddress = "http://127.0.0.1:8000"
+  ipcMain.handle("physicalsystems:lelab-discover", async (event, input: LeLabConnection) => {
+    const result = await lelabClient(event).discover(input)
+    if (result.ok) leLabAddress = result.value.url
+    return result
+  })
+  // While LeLab runs a policy under the chosen model, its robot time is reported to the account.
+  // LeLab is only read; a failed report or an empty balance never reaches the robot.
+  const robotTime = createRobotTime({
+    phase: () => leLabRunPhase(leLabAddress),
+    model: () => (account.snapshot().status === "signed_in" ? robotModelName(models.snapshot()) : undefined),
+    reporter: createUsageReporter({ account }),
+  })
   ipcMain.handle("physicalsystems:lelab-frame", (event, input: LeLabFrameRequest) => lelabClient(event).frame(input))
   ipcMain.handle("physicalsystems:lelab-stop", (event, input: { clientId: string }) => lelabClient(event).stop(input))
   app.once("will-quit", () => {
     for (const item of lelabClients.values()) item.clear()
+    robotTime.dispose()
   })
   ipcMain.handle("physicalsystems:snapshot", (event) => {
     assertPhysicalSender(event)

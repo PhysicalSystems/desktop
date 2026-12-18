@@ -76,8 +76,9 @@ export function createUsageReporter(input: { account: Pick<Account, "request"> }
     // A session that could not be opened is asked for again with the same request id.
     if (!run.sessionId) return open(run)
     await input.account.request("POST", `/api/usage/desktop/sessions/${run.sessionId}/report`).catch((error) => {
-      // Closed after ten quiet minutes: the run goes on in a new session.
-      if (!record(error) || error.status !== 409 || active !== run) throw error
+      // Closed after ten quiet minutes (409), or not this account's session after a switch of account (404):
+      // the run goes on in a new session.
+      if (!record(error) || ![404, 409].includes(Number(error.status)) || active !== run) throw error
       active = { label: run.label, requestId: randomUUID() }
       return open(active)
     })
