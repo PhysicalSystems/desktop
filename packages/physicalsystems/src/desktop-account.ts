@@ -4,6 +4,7 @@ import type { WorkcellAccountState } from "./workcell-account-types"
 import type { RobotModelSelection } from "./model-account-types"
 import { createDesktopAuthCallback } from "./desktop-auth-callback"
 import { validateRoomRequest } from "./workcell-account"
+import { usageRequest } from "./usage-account"
 
 export const DESKTOP_ACCOUNT_SCOPE = "models:read workcells:read workcells:write"
 type Identity = NonNullable<WorkcellAccountState["account"]>
@@ -422,8 +423,10 @@ export function createDesktopAccount(input: Input) {
       method === "GET" &&
       body === undefined &&
       typeof path === "string" &&
-      /^\/api\/model-delivery\/(?:desktop\/account|desktop\/companies(?:\/[A-Za-z0-9_-]{1,160}\/releases)?)$/.test(path)
-    if (!model) validateRoomRequest(method, path, body)
+      /^\/api\/model-delivery\/(?:desktop\/account|desktop\/companies(?:\/[A-Za-z0-9_-]{1,160}\/(?:releases|versions))?)$/.test(
+        path,
+      )
+    if (!model && !usageRequest(method, path, body)) validateRoomRequest(method, path, body)
     const ticket = epoch
     if (
       !loaded ||
@@ -575,19 +578,29 @@ function readJournal(value: unknown): Journal {
     if (models.selection !== null) {
       const selection = record(models.selection)
       const company = selection.kind === "company"
+      const version = selection.kind === "version"
       if (
-        !["company", "generic"].includes(String(selection.kind)) ||
+        !["company", "generic", "version"].includes(String(selection.kind)) ||
         Object.keys(selection).some(
           (key) =>
-            !(company ? ["kind", "companyId", "releaseId", "manifestSha256"] : ["kind", "id", "revision"]).includes(
-              key,
-            ),
+            !(
+              company
+                ? ["kind", "companyId", "releaseId", "manifestSha256"]
+                : version
+                  ? ["kind", "id", "pinned"]
+                  : ["kind", "id", "revision"]
+            ).includes(key),
         ) ||
         !(company
           ? typeof selection.companyId === "string" &&
             typeof selection.releaseId === "string" &&
             /^[a-f0-9]{64}$/.test(String(selection.manifestSha256))
-          : typeof selection.id === "string" && /^[a-f0-9]{40}$/.test(String(selection.revision)))
+          : version
+            ? typeof selection.id === "string" &&
+              selection.id.length > 0 &&
+              selection.id.length <= 1024 &&
+              typeof selection.pinned === "boolean"
+            : typeof selection.id === "string" && /^[a-f0-9]{40}$/.test(String(selection.revision)))
       )
         throw new Error("INVALID_RESPONSE")
     }

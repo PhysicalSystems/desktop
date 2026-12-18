@@ -302,52 +302,166 @@ test("company portal opens only on click and reports failed browser handoffs wit
   expect(fixture.js("window.__fixture.state.activeProjectId")).toBe("project-a")
 })
 
-test("native account menu and separate robot picker keep company selection and logout isolated from chat and devices", async () => {
+test("native account menu and separate robot picker keep the model choice and logout isolated from chat and devices", async () => {
   const fixture = await mount()
+  const text = () => fixture.window.document.body.textContent ?? ""
+  const trigger = () => fixture.window.document.querySelector('[data-action="prompt-robot-model"]')!
+  const rows = () =>
+    Array.from(fixture.window.document.querySelectorAll<HTMLButtonElement>(".ps-model-versions .ps-model-row"))
   fixture.js(
     `document.querySelector('[data-action="physicalsystems-account"]').click(); document.querySelector('[data-model-sign-in]').click()`,
   )
   await settle()
   expect(fixture.js("window.__fixture.models.calls")).toEqual(["signIn"])
-  expect(fixture.window.document.body.textContent).toContain("1234567890ABCDEF")
+  expect(text()).toContain("1234567890ABCDEF")
   fixture.js("window.__fixture.models.approve()")
   expect(fixture.window.document.querySelector('[data-action="physicalsystems-account"]')?.textContent).toContain(
     "Lienert Fixture",
   )
-  fixture.js(
-    `document.dispatchEvent(new window.KeyboardEvent('keydown',{key:'Escape'})); document.querySelector('[data-action="prompt-robot-model"]').click()`,
-  )
-  expect(fixture.window.document.body.textContent).toContain("Company models")
-  expect(fixture.window.document.body.textContent).toContain("SmolVLA base")
-  expect(fixture.window.document.body.textContent).toContain("download reported ready")
-  fixture.js(
-    `Array.from(document.querySelectorAll('.ps-model-option button')).find(x=>x.textContent.includes('Collars')).click()`,
-  )
+  expect(trigger().textContent).toContain("Norbert 1.2")
+  fixture.js(`document.dispatchEvent(new window.KeyboardEvent('keydown',{key:'Escape'}))`)
+  const refreshes = fixture.js<number>("window.__fixture.models.refreshes")
+  trigger().dispatchEvent(new fixture.window.MouseEvent("click", { bubbles: true }))
   await settle()
-  expect(fixture.js("window.__fixture.models.state.selection")).toMatchObject({
-    kind: "company",
-    companyId: "company-a",
-    releaseId: "release-a",
-  })
-  expect(fixture.window.document.querySelector('[data-action="prompt-robot-model"]')?.textContent).toContain(
-    "Collars to tray",
-  )
-  fixture.js(
-    `const select=document.querySelector('[data-model-company]'); select.value='company-b'; select.dispatchEvent(new window.Event('change',{bubbles:true}));`,
-  )
+  // Opening the menu refreshes the list; it shows display names newest first and nothing else.
+  expect(fixture.js("window.__fixture.models.refreshes")).toBe(refreshes + 1)
+  expect(fixture.js("window.__fixture.models.calls")).toEqual(["signIn"])
+  expect(rows().map((row) => row.textContent)).toEqual(["Norbert 1.2", "Norbert 1.1", "Norbert 1.0"])
+  expect(rows().map((row) => row.getAttribute("aria-pressed"))).toEqual(["true", "false", "false"])
+  const menu = () => fixture.window.document.querySelector(".ps-model-list")!.textContent
+  for (const removed of ["SmolVLA", "Pretrained", "Refresh", "Clear selection", "bbbbbbbb", "Company models"])
+    expect(menu()).not.toContain(removed)
+  rows()[2].click()
   await settle()
-  expect(fixture.js("window.__fixture.models.state.selection")).toBeNull()
-  expect(fixture.window.document.body.textContent).not.toContain("Collars to tray")
-  fixture.js(`document.querySelector('.ps-model-option button').click()`)
+  expect(fixture.js("window.__fixture.models.calls").at(-1)).toBe("select:norbert-1.0")
+  expect(trigger().textContent).toContain("Norbert 1.0")
+  expect(rows().map((row) => row.getAttribute("aria-pressed"))).toEqual(["false", "false", "true"])
+  const whatsNew = Array.from(fixture.window.document.querySelectorAll<HTMLButtonElement>(".ps-model-row")).find(
+    (row) => row.textContent?.includes("What's new"),
+  )!
+  expect(whatsNew.textContent).toContain("1.2")
+  expect(fixture.window.document.querySelector(".ps-model-notes")).toBeNull()
+  whatsNew.click()
   await settle()
-  expect(fixture.js("window.__fixture.models.state.selection.kind")).toBe("generic")
+  const notes = fixture.window.document.querySelector(".ps-model-notes")!
+  expect(notes.querySelector("strong")?.textContent).toBe("Norbert 1.2")
+  expect(notes.textContent).toContain("Dec 15, 2026")
+  expect(Array.from(notes.querySelectorAll("li")).map((item) => item.textContent)).toEqual([
+    "Steadier grasps",
+    "Slows down near the table edge",
+  ])
   fixture.js(
     `document.dispatchEvent(new window.KeyboardEvent('keydown',{key:'Escape'})); document.querySelector('[data-action="physicalsystems-account"]').click(); document.querySelector('[data-model-sign-out]').click()`,
   )
   await settle()
   expect(fixture.js("window.__fixture.models.state.selection")).toBeNull()
-  expect(fixture.window.document.body.textContent).not.toContain("fixture@example.invalid")
+  expect(text()).not.toContain("fixture@example.invalid")
+  expect(trigger().textContent).toContain("Robot model")
+  fixture.js(`document.dispatchEvent(new window.KeyboardEvent('keydown',{key:'Escape'}))`)
+  trigger().dispatchEvent(new fixture.window.MouseEvent("click", { bubbles: true }))
+  await settle()
+  const signedOut = fixture.window.document.querySelector(".ps-model-list")!
+  expect(signedOut.textContent).toContain("Sign in to see your robot models.")
+  expect(signedOut.querySelector(".ps-model-versions")).toBeNull()
+  Array.from(signedOut.querySelectorAll("button"))
+    .find((button) => button.textContent === "Sign in")!
+    .click()
+  await settle()
+  expect(fixture.js("window.__fixture.models.calls").at(-1)).toBe("signIn")
   expect(fixture.js("window.__fixture.calls")).toEqual([])
+})
+
+test("usage gauge appears for a signed-in account with usage, summarizes it, and opens Settings, Usage", async () => {
+  const fixture = await mount()
+  const gauge = () => fixture.window.document.querySelector<HTMLButtonElement>(".ps-usage-gauge")
+  const refresh = async () => {
+    fixture.window.document.dispatchEvent(new fixture.window.Event("visibilitychange"))
+    await settle()
+  }
+  expect(gauge()).toBeNull()
+  fixture.js("window.__fixture.models.approve()")
+  await settle()
+  expect(gauge()?.getAttribute("aria-label")).toBe("Usage: 29% of your credits used")
+  const fill = gauge()!.querySelector(".ps-usage-ring-fill")!.getAttribute("stroke-dasharray")!.split(" ").map(Number)
+  expect(fill[0] / fill[1]).toBeCloseTo(0.288, 3)
+  gauge()!.dispatchEvent(new fixture.window.Event("pointerenter"))
+  await settle()
+  const panel = fixture.window.document.querySelector(".ps-usage-panel")!
+  expect(Array.from(panel.querySelectorAll("dt, dd")).map((item) => item.textContent)).toEqual([
+    "Current session",
+    "1 h 12 min · 72 credits",
+    "This week",
+    "14 h 5 min · 845 credits",
+    "Data credits earned this week",
+    "230 credits",
+  ])
+  expect(panel.querySelector("p")?.textContent).toBe("Left: 2,300 credits, about 38 h of robot time")
+  const opened: unknown[] = []
+  fixture.window.document.addEventListener("fixture:settings-open", (event: CustomEvent) => opened.push(event.detail))
+  Array.from(panel.querySelectorAll("button"))
+    .find((button) => button.textContent === "See all")!
+    .click()
+  await settle()
+  expect(opened).toEqual(["usage"])
+  expect(fixture.window.document.querySelector(".ps-usage-panel")).toBeNull()
+  fixture.js("window.__fixture.usage.mode = 'unavailable'")
+  await refresh()
+  expect(gauge()).toBeNull()
+  fixture.js("window.__fixture.usage.mode = 'ready'")
+  await refresh()
+  expect(gauge()).not.toBeNull()
+  fixture.js(
+    `document.querySelector('[data-action="physicalsystems-account"]').click(); document.querySelector('[data-model-sign-out]').click()`,
+  )
+  await settle()
+  await settle()
+  expect(gauge()).toBeNull()
+  expect(fixture.js("window.__fixture.calls")).toEqual([])
+})
+
+test("Settings, Usage shows credits, robot time and data credits, and only what has data behind it", async () => {
+  const fixture = await mount()
+  const page = () => fixture.window.document.querySelector("[data-fixture-usage-page]")!
+  const show = async (script: string) => {
+    fixture.js(`${script}; window.__fixture.usagePage(false)`)
+    await settle()
+    fixture.js("window.__fixture.usagePage(true)")
+    await settle()
+    await settle()
+  }
+  await show("")
+  expect(page().textContent).toContain("Sign in to see your usage.")
+  await show("window.__fixture.models.approve()")
+  expect(page().querySelector(".ps-usage-balance")?.textContent).toBe("2,300 creditsabout 38 h of robot time")
+  const periods = Array.from(page().querySelectorAll(".ps-usage-period"))
+  expect(periods.map((row) => row.querySelector('[data-slot="settings-row-title"]')?.textContent)).toEqual([
+    "Current session",
+    "This week",
+  ])
+  expect(periods[0].textContent).toContain("Norbert 1.2")
+  expect(periods.map((row) => row.querySelector(".ps-usage-figures")?.textContent)).toEqual([
+    "1 h 12 min72 credits",
+    "14 h 5 min845 credits",
+  ])
+  // Each bar is that period's time over its time plus what is left.
+  const widths = periods.map((row) => parseFloat((row.querySelector(".ps-usage-bar i") as HTMLElement).style.width))
+  expect(widths[0]).toBeCloseTo((4320 / (4320 + 138000)) * 100, 3)
+  expect(widths[1]).toBeCloseTo((50700 / (50700 + 138000)) * 100, 3)
+  expect(page().textContent).toContain("Credits are added by Physical Systems for now.")
+  expect(page().textContent).toContain("+230 credits added this week")
+  expect(page().textContent).toContain("46 min of accepted demonstrations earned 3 h 50 min of robot time")
+  expect(page().textContent).toContain("1 accepted minute earns 5 minutes of robot time")
+  for (const absent of ["Buy", "top-up", "Top-up", "limit", "review"]) expect(page().textContent).not.toContain(absent)
+  await show(
+    "window.__fixture.usage.purchases = true; window.__fixture.usage.session = false; window.__fixture.usage.balance = -12",
+  )
+  expect(page().textContent).not.toContain("Credits are added by Physical Systems for now.")
+  expect(page().querySelectorAll(".ps-usage-period")).toHaveLength(1)
+  expect(page().textContent).toContain("No robot is running.")
+  expect(page().querySelector(".ps-usage-balance")?.textContent).toBe("-12 creditsno robot time left")
+  await show("window.__fixture.usage.mode = 'unavailable'")
+  expect(page().textContent).toContain("Usage is not available yet.")
+  expect(page().querySelector(".ps-usage-balance")).toBeNull()
 })
 
 test("creating a project from a linked old chat opens its own conversation without reselecting the old project", async () => {

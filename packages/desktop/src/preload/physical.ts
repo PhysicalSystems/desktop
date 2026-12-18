@@ -78,6 +78,9 @@ export const physicalBridge: {
         return () => ipcRenderer.removeListener("physicalsystems:models-state", handler)
       },
     },
+    usage: {
+      read: () => ipcRenderer.invoke("physicalsystems:usage-read"),
+    },
     lelab: {
       discover: (input) => ipcRenderer.invoke("physicalsystems:lelab-discover", input),
       frame: (input) => ipcRenderer.invoke("physicalsystems:lelab-frame", input),

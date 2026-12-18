@@ -19,6 +19,7 @@ import { createDesktopWorkcellAccount } from "./workcell-account"
 import { createCredentialVault } from "../../../physicalsystems/src/credentials"
 import { createProjectWorkcells } from "../../../physicalsystems/src/workcell-project"
 import { createWorkcellSync } from "../../../physicalsystems/src/workcell-sync"
+import { createUsageAccount } from "../../../physicalsystems/src/usage-account"
 import { createDesktopConversationAccount } from "./conversation-account"
 import { conversationRequestFailure } from "../../../physicalsystems/src/conversation-account"
 import { workcellRequestFailure } from "../../../physicalsystems/src/workcell-account"
@@ -153,6 +154,11 @@ export function registerPhysicalIpc(deps: { physical: PhysicalHost; updater: Upd
     return models.select(selection)
   })
   app.once("will-quit", () => models.dispose())
+  const usage = createUsageAccount({ account })
+  ipcMain.handle("physicalsystems:usage-read", (event) => {
+    assertPhysicalSender(event)
+    return usage.read()
+  })
   const lelabClients = new Map<number, { client: ReturnType<typeof createLeLabCameraClient>; clear: () => void }>()
   const lelabClient = (event: IpcMainInvokeEvent) => {
     assertPhysicalSender(event)

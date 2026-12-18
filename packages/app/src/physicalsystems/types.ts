@@ -424,6 +424,7 @@ export type PhysicalSystemsBridge = {
   conversations?: import("../../../physicalsystems/src/conversation-account-types").ConversationAccountBridge
   rooms?: import("../../../physicalsystems/src/workcell-account-types").WorkcellAccountBridge
   models?: import("../../../physicalsystems/src/model-account-types").ModelAccountBridge
+  usage?: import("../../../physicalsystems/src/usage-account-types").UsageBridge
   lelab?: LeLabCameraBridge
   recover?(): Promise<PhysicalSnapshot>
   migration?: LegacyMigrationBridge
