@@ -15,9 +15,12 @@ it until it is withdrawn or another version is chosen. Whether a choice counts a
 is decided in the main process from the version list, not by the renderer. Signed out,
 the menu says so and offers **Sign in**.
 
-Versions come from `GET /api/model-delivery/desktop/companies/:id/versions` for every
-company of the account, merged and de-duplicated by id. Display names, notes and dates
-are bounded and shown as plain text.
+Versions come from `GET /api/model-delivery/desktop/versions`: every version pushed to
+all desktops, plus those given to one of the account's companies, so an account in no
+company still sees pushed versions. A service without that list (403 or 404) is read
+through `GET /api/model-delivery/desktop/companies/:id/versions` for every company of the
+account instead. Either way the versions are merged and de-duplicated by id. Display
+names, notes and dates are bounded and shown as plain text.
 
 ## Usage gauge and Settings › Usage
 

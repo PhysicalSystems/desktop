@@ -423,7 +423,7 @@ export function createDesktopAccount(input: Input) {
       method === "GET" &&
       body === undefined &&
       typeof path === "string" &&
-      /^\/api\/model-delivery\/(?:desktop\/account|desktop\/companies(?:\/[A-Za-z0-9_-]{1,160}\/(?:releases|versions))?)$/.test(
+      /^\/api\/model-delivery\/(?:desktop\/account|desktop\/versions|desktop\/companies(?:\/[A-Za-z0-9_-]{1,160}\/(?:releases|versions))?)$/.test(
         path,
       )
     if (!model && !usageRequest(method, path, body)) validateRoomRequest(method, path, body)

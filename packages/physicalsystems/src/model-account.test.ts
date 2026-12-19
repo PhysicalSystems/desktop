@@ -76,6 +76,8 @@ function fixture() {
     grant: true,
     versions: [] as unknown[],
     otherVersions: undefined as unknown[] | undefined,
+    // What the service lists for the account in one answer; undefined is a service without that list.
+    accountVersions: undefined as unknown[] | undefined,
     calls: [] as string[],
     opened: [] as string[],
     emitted: [] as ModelAccountState[],
@@ -123,6 +125,10 @@ function fixture() {
         return Response.json({
           companies: control.companies ? [company, ...(control.otherVersions ? [otherCompany] : [])] : [],
         })
+      if (path === "/desktop/versions")
+        return control.accountVersions
+          ? Response.json({ versions: control.accountVersions })
+          : Response.json({ code: "desktop_read_only" }, { status: 403 })
       if (path === `/desktop/companies/${company.id}/versions`)
         return Response.json({ company, versions: control.versions })
       if (path === `/desktop/companies/${otherCompany.id}/versions`)
@@ -349,11 +355,25 @@ test("released versions of every company are merged newest first, each once, as 
   expect(client.snapshot().versions).toEqual([v12, v11, v10].map(({ name: _name, ...version }) => version))
   expect(client.snapshot().selection).toEqual({ kind: "version", id: v12.id, pinned: false })
   expect(control.stored).toMatchObject({ selection: { kind: "version", id: v12.id, pinned: false } })
+  // A service without the account's list is read company by company, and nothing signs out.
   expect(control.calls.filter((call) => call.endsWith("/versions"))).toEqual([
+    "GET /desktop/versions",
     `GET /desktop/companies/${company.id}/versions`,
     `GET /desktop/companies/${otherCompany.id}/versions`,
   ])
+  expect(client.snapshot().status).toBe("signed_in")
   expect(JSON.stringify(control.emitted)).not.toContain(token)
+})
+
+test("versions pushed to every desktop come in one list, also for an account in no company", async () => {
+  const { client, control, stored } = fixture()
+  control.stored = stored()
+  control.companies = false
+  control.accountVersions = [v11, v12, v11]
+  await client.refresh()
+  expect(client.snapshot().versions).toEqual([v12, v11].map(({ name: _name, ...version }) => version))
+  expect(client.snapshot().selection).toEqual({ kind: "version", id: v12.id, pinned: false })
+  expect(control.calls.filter((call) => call.endsWith("/versions"))).toEqual(["GET /desktop/versions"])
 })
 
 test("the newest version of a model is used unless an older one was chosen", async () => {

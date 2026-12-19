@@ -202,15 +202,29 @@ export function createModelAccount(input: Input) {
     )
       state.selection = null
   }
-  /** The versions every company of the account released, newest first, each id once. */
+  /** Every version the account may use, newest first, each id once. The service lists them in one answer: what was
+   * pushed to every desktop and what the account's companies were given. A service without that list (it answers
+   * 403 or 404) is read company by company. */
   async function loadVersions(companies: ModelCompany[], token: string) {
-    const lists = await Promise.all(
-      companies.map(async (company) =>
-        list((await request(`/desktop/companies/${encodeURIComponent(company.id)}/versions`, { token })).versions).map(
-          readVersion,
-        ),
-      ),
+    const older = (error: unknown) =>
+      (error instanceof AccountFailure && error.code === "ACCESS_REVOKED") ||
+      (error instanceof Error && [403, 404].includes(Number((error as { status?: unknown }).status)))
+    const all = await request("/desktop/versions", { token }).then(
+      (result) => [list(result.versions).map(readVersion)],
+      (error: unknown) => {
+        if (older(error)) return undefined
+        throw error
+      },
     )
+    const lists =
+      all ??
+      (await Promise.all(
+        companies.map(async (company) =>
+          list(
+            (await request(`/desktop/companies/${encodeURIComponent(company.id)}/versions`, { token })).versions,
+          ).map(readVersion),
+        ),
+      ))
     return lists
       .flat()
       .filter((version, index, all) => all.findIndex((item) => item.id === version.id) === index)
