@@ -2,7 +2,7 @@
 import { afterEach, expect, test } from "bun:test"
 import { createServer } from "node:http"
 import type { RequestListener, Server } from "node:http"
-import { createLeLabCameraClient } from "./lelab"
+import { createLeLabCameraClient, leLabRun } from "./lelab"
 
 const servers: Server[] = []
 const clients: ReturnType<typeof createLeLabCameraClient>[] = []
@@ -218,4 +218,31 @@ test("one client ID cannot switch services and malformed IPC requests fail close
   expect(await bridge.discover({ url: "http://localhost:8000", clientId: "panel" })).toEqual({ ok: false, code: "INVALID_REQUEST" })
   expect(await bridge.discover({ url, clientId: "" })).toEqual({ ok: false, code: "INVALID_REQUEST" })
   expect(await bridge.discover(null as never)).toEqual({ ok: false, code: "INVALID_REQUEST" })
+})
+
+test("the policy run is read with one GET and anything unexpected reads as no answer", async () => {
+  const requests: string[] = []
+  const answer = (status: number, type: string, body: string) => serve((request, response) => {
+    requests.push(`${request.method} ${request.url}`)
+    response.writeHead(status, { "Content-Type": type })
+    response.end(body)
+  })
+  const run = { phase: "moving", run_id: "run-a", moved_seconds: 48.5, job_name: "Norbert run", timeline: { segments: Array.from({ length: 4000 }, (_, start) => ({ kind: "policy", start, end: start + 1 })) } }
+  expect(await leLabRun(await answer(200, "application/json", JSON.stringify(run)))).toEqual({ phase: "moving", runId: "run-a", movedSeconds: 48.5 })
+  expect(requests).toEqual(["GET /policy-run"])
+  // No run yet: LeLab answers only its phase.
+  expect(await leLabRun(await answer(200, "application/json", JSON.stringify({ phase: "idle" })))).toEqual({ phase: "idle", movedSeconds: 0 })
+  for (const body of [{ phase: "" }, { phase: 3 }, { ...run, run_id: 7 }, { ...run, moved_seconds: -1 }, { ...run, moved_seconds: "48" }, { phase: "x".repeat(4 * 1024 * 1024) }])
+    expect(await leLabRun(await answer(200, "application/json", JSON.stringify(body)))).toBeUndefined()
+  for (const url of [
+    await answer(200, "application/json", "{"),
+    await answer(200, "text/html", JSON.stringify(run)),
+    await answer(404, "application/json", JSON.stringify(run)),
+  ])
+    expect(await leLabRun(url)).toBeUndefined()
+  expect(await leLabRun(await serve(() => {}), { timeoutMs: 25 })).toBeUndefined()
+  requests.length = 0
+  for (const url of ["http://192.168.1.4:8000", "https://127.0.0.1:8000", "http://127.0.0.1:8000/policy-run", 8000])
+    expect(await leLabRun(url)).toBeUndefined()
+  expect(requests).toEqual([])
 })

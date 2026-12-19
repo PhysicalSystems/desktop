@@ -113,6 +113,221 @@
   font-size: 15px;
   letter-spacing: 1px;
 }
+/* The robot model menu: a short list of rows, like a chat app's model picker. */
+.ps-model-menu.ps-model-list {
+  width: 232px;
+  padding: 6px;
+  gap: 2px;
+  overflow: visible;
+}
+.ps-model-list .ps-model-versions {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 232px;
+  overflow-y: auto;
+}
+.ps-model-list .ps-model-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 30px;
+  padding: 5px 8px;
+  border: 0;
+  background: transparent;
+}
+.ps-model-list .ps-model-row:hover:not(:disabled) {
+  background: var(--surface-raised-base, #ffffff0f);
+}
+.ps-model-list .ps-model-row[aria-pressed="true"] {
+  outline: 0;
+}
+.ps-model-list .ps-model-row > span:first-child {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ps-model-list hr {
+  width: 100%;
+  margin: 4px 0;
+  border: 0;
+  border-top: 1px solid var(--border-weak-base, #36383d);
+}
+.ps-model-list :is(.ps-model-empty, .ps-model-error) {
+  padding: 6px 8px;
+}
+.ps-model-signed-out {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 8px;
+}
+/* What's new opens beside the menu, or below it when the window is narrow. */
+.ps-model-notes {
+  position: absolute;
+  bottom: 0;
+  left: calc(100% + 6px);
+  width: 248px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-weak-base, #36383d);
+  border-radius: 10px;
+  background: var(--background-base, #18191b);
+  box-shadow: 0 8px 28px #0004;
+}
+.ps-model-notes ul {
+  margin: 4px 0 0;
+  padding-inline-start: 16px;
+  list-style: disc;
+}
+.ps-model-notes li {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 560px) {
+  .ps-model-notes {
+    position: static;
+    width: auto;
+    box-shadow: none;
+  }
+}
+.ps-account-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.ps-account-row[data-collapsed="true"] {
+  flex-direction: column;
+}
+.ps-account-row .ps-account-trigger {
+  flex: 1;
+  min-width: 0;
+}
+.ps-projects .ps-usage-gauge {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+}
+.ps-usage-ring-track,
+.ps-usage-ring-fill {
+  fill: none;
+  stroke-width: 2.5;
+}
+/* A visible full track, so a partly filled ring reads as a gauge and not as a spinner. */
+.ps-usage-ring-track {
+  stroke: var(--text-weak, #9b9da4);
+  stroke-opacity: 0.35;
+}
+.ps-usage-ring-fill {
+  stroke: var(--text-interactive-base, #6c9ee8);
+  stroke-linecap: round;
+}
+.ps-usage-panel {
+  position: fixed;
+  z-index: 120;
+  width: 284px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-weak-base, #36383d);
+  border-radius: 10px;
+  background: var(--background-base, #18191b);
+  color: var(--text-base, #e4e5e7);
+  box-shadow: 0 8px 28px #0004;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.ps-usage-panel dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  gap: 4px 12px;
+  margin: 0;
+}
+.ps-usage-panel dt {
+  color: var(--text-weak, #9b9da4);
+}
+.ps-usage-panel dd {
+  margin: 0;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+.ps-usage-panel p {
+  margin: 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-weak-base, #36383d);
+}
+.ps-usage-panel button {
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-interactive-base, #6c9ee8);
+  font: inherit;
+  cursor: pointer;
+}
+/* Settings › Usage. Rows sit in the settings list; these add the figures and the thin share bar. */
+.ps-usage-balance {
+  align-items: baseline;
+}
+.ps-usage-balance strong {
+  font-size: 20px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.ps-usage-balance span,
+.ps-usage-plain {
+  color: var(--v2-text-text-muted, var(--text-weak, #9b9da4));
+  font-size: 13px;
+  line-height: var(--line-height-compact, 16px);
+}
+.ps-usage-plain {
+  margin: 0;
+}
+[data-component="settings-row"].ps-usage-period {
+  flex-wrap: wrap;
+  row-gap: 10px;
+}
+.ps-usage-period [data-slot="settings-row-copy"] {
+  flex: 1;
+  min-width: 0;
+}
+.ps-usage-figures {
+  display: flex;
+  gap: 16px;
+  font-size: 13px;
+  line-height: var(--line-height-compact, 16px);
+  font-variant-numeric: tabular-nums;
+}
+.ps-usage-figures span:last-child {
+  min-width: 88px;
+  text-align: end;
+  color: var(--v2-text-text-muted, var(--text-weak, #9b9da4));
+}
+.ps-usage-bar {
+  flex: 0 0 100%;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--v2-border-border-base, var(--border-weak-base, #36383d));
+}
+.ps-usage-bar i {
+  display: block;
+  height: 100%;
+  min-width: 2px;
+  border-radius: 2px;
+  background: var(--v2-text-text-accent, var(--text-interactive-base, #6c9ee8));
+}
 .ps-model-option {
   display: flex;
   flex-direction: column;
@@ -833,4 +1048,22 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.ps-cloud-rooms{height:100%;overflow:auto;padding:18px}.ps-cloud-room-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin:16px 0}.ps-cloud-room-toolbar select{max-width:320px}.ps-cloud-rooms>.ps-stack{max-width:620px;padding:24px 0}
+.ps-cloud-rooms {
+  height: 100%;
+  overflow: auto;
+  padding: 18px;
+}
+.ps-cloud-room-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 16px 0;
+}
+.ps-cloud-room-toolbar select {
+  max-width: 320px;
+}
+.ps-cloud-rooms > .ps-stack {
+  max-width: 620px;
+  padding: 24px 0;
+}

@@ -11,12 +11,14 @@ import { setLocation, location, sessions, setTabInfo, tabKey, navigation, portal
 import type { PhysicalCommand, PhysicalSnapshot } from "../../../src/physicalsystems/types"
 import { createStore } from "solid-js/store"
 import { For, Show } from "solid-js"
-import { modelBridge, models } from "./models"
+import { modelBridge, models, usage, usageBridge } from "./models"
 import { RobotModelPicker } from "../../../src/physicalsystems/robot-model-picker"
+import { UsageSettings } from "../../../src/physicalsystems/usage-settings"
 import { cloudAccounts, conversationBridge, roomsBridge, projectWorkcellBridge } from "./cloud-accounts"
 
 const [fixture, setFixture] = createStore({
   gate: true,
+  usagePage: false,
   forged: false,
   foreignSession: false,
   timelinePreset: "compact",
@@ -112,6 +114,8 @@ const fixtureWindow = window as typeof window & {
   __fixture: {
     cloudAccounts: typeof cloudAccounts
     models: typeof models
+    usage: typeof usage
+    usagePage: (value: boolean) => void
     portal: typeof portal
     state: PhysicalSnapshot
     calls: PhysicalCommand[]
@@ -143,6 +147,8 @@ const listeners = new Set<(value: PhysicalSnapshot) => void>()
 fixtureWindow.__fixture = {
   cloudAccounts,
   models,
+  usage,
+  usagePage: (value) => setFixture("usagePage", value),
   portal,
   state,
   calls: [],
@@ -235,6 +241,7 @@ window.api = {
       ? { projectWorkcells: projectWorkcellBridge }
       : {}),
     models: modelBridge,
+    usage: usageBridge,
     snapshot: async () => structuredClone(state),
     async recover() {
       fixtureWindow.__fixture.recoverCalls++
@@ -486,6 +493,11 @@ render(
             <p>Fixture native conversation content</p>
             <ComposerFixture name="inside" />
             <RobotModelPicker />
+            <Show when={fixture.usagePage}>
+              <section data-fixture-usage-page>
+                <UsageSettings />
+              </section>
+            </Show>
             <DataProvider
               data={{ session: [], session_status: {}, session_diff: {} }}
               directory="/fixture/a"

@@ -2,7 +2,9 @@ import type {
   ModelAccountBridge,
   ModelAccountState,
   RobotModelSelection,
+  RobotModelVersion,
 } from "../../../../physicalsystems/src/model-account-types"
+import type { UsageBridge, UsageState } from "../../../../physicalsystems/src/usage-account-types"
 
 const compatibility = {
   runtime: "lerobot-act-v1",
@@ -20,6 +22,7 @@ const initial: ModelAccountState = {
   releases: [],
   devices: [],
   selection: null,
+  versions: [],
   pending: null,
   checkedAt: null,
   error: null,
@@ -37,9 +40,24 @@ const initial: ModelAccountState = {
     },
   ],
 }
+const released = (version: string, approvedAt: string, notes: string[]): RobotModelVersion => ({
+  id: `norbert-${version}`,
+  modelId: "model-norbert",
+  version: `v${version}`,
+  displayName: `Norbert ${version}`,
+  title: "Norbert",
+  releaseNotes: notes,
+  approvedAt,
+})
+export const versions = [
+  released("1.2", "2026-12-15T09:00:00.000Z", ["Steadier grasps", "Slows down near the table edge"]),
+  released("1.1", "2026-12-10T09:00:00.000Z", ["Faster start"]),
+  released("1.0", "2026-12-01T09:00:00.000Z", ["First release"]),
+]
 export const models = {
   state: structuredClone(initial),
   calls: [] as string[],
+  refreshes: 0,
   emit() {
     models.state.revision++
     for (const listener of listeners) listener(structuredClone(models.state))
@@ -55,6 +73,8 @@ export const models = {
         { id: "company-b", name: "Other company", role: "owner" },
       ],
       companyId: "company-a",
+      versions: structuredClone(versions),
+      selection: { kind: "version", id: versions[0].id, pinned: false },
       checkedAt: new Date().toISOString(),
       releases: [
         {
@@ -88,7 +108,10 @@ export const models = {
 }
 export const modelBridge: ModelAccountBridge = {
   snapshot: async () => structuredClone(models.state),
-  refresh: async () => models.emit(),
+  refresh: async () => {
+    models.refreshes++
+    return models.emit()
+  },
   subscribe: (listener) => {
     listeners.add(listener)
     return () => listeners.delete(listener)
@@ -125,8 +148,40 @@ export const modelBridge: ModelAccountBridge = {
     return models.emit()
   },
   select: async (selection: RobotModelSelection | null) => {
-    models.calls.push("select")
+    models.calls.push(`select:${selection?.kind === "version" ? selection.id : selection?.kind}`)
+    // The main process decides whether a choice is pinned; this stub only records the choice.
     models.state.selection = selection
     return models.emit()
+  },
+}
+
+/** The account's usage as the main process passes it on. Signed out unless the model account is signed in. */
+export const usage = {
+  mode: "ready" as "ready" | "unavailable",
+  purchases: false,
+  session: true,
+  balance: 2300,
+  reads: 0,
+}
+export const usageBridge: UsageBridge = {
+  read: async (): Promise<UsageState> => {
+    usage.reads++
+    if (models.state.status !== "signed_in") return { status: "signed_out" }
+    if (usage.mode === "unavailable") return { status: "unavailable" }
+    return {
+      status: "ready",
+      purchases: usage.purchases,
+      checkedAt: new Date().toISOString(),
+      summary: {
+        unit: { secondsPerCredit: 60, dataCreditsPerAcceptedMinute: 5 },
+        balance: { credits: usage.balance, seconds: usage.balance * 60 },
+        session: usage.session
+          ? { label: "Norbert 1.2", startedAt: "2026-12-18T09:00:00.000Z", seconds: 4320, credits: 72 }
+          : null,
+        week: { since: "2026-12-14T00:00:00.000Z", seconds: 50700, credits: 845 },
+        data: { acceptedSeconds: 2760, credits: 230 },
+        gauge: { usedCredits: 930, totalCredits: 3230, fraction: 0.288 },
+      },
+    }
   },
 }

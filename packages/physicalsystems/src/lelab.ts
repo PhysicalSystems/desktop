@@ -175,3 +175,29 @@ function get(base: string, path: string, type: string, limit: number, signal: Ab
     req.end()
   })
 }
+
+// The run answer carries the run's whole timeline, so it is allowed to be larger than the camera list.
+const RUN_LIMIT = 4 * 1024 * 1024
+
+/** LeLab's policy run as robot time needs it: its phase, its id and how long the policy has moved the arms. */
+export type LeLabRun = { phase: string; runId?: string; movedSeconds: number }
+
+/**
+ * LeLab's policy run, read with one GET, or undefined when no LeLab on this computer answers with one.
+ * `moved_seconds` only grows while the policy moves the arms; LeLab leaves out going back, takeover and
+ * standing still. Reading it changes nothing in LeLab.
+ */
+export async function leLabRun(address: unknown, options: { timeoutMs?: number } = {}): Promise<LeLabRun | undefined> {
+  try {
+    const url = loopbackURL(address)
+    const body = await get(url, "/policy-run", "application/json", RUN_LIMIT, AbortSignal.timeout(options.timeoutMs ?? 5_000))
+    const data: unknown = JSON.parse(body.toString("utf8"))
+    if (!record(data) || !identifier(data.phase)) return undefined
+    if (data.run_id != null && !identifier(data.run_id)) return undefined
+    const moved = data.moved_seconds ?? 0
+    if (typeof moved !== "number" || !Number.isFinite(moved) || moved < 0 || moved > 10_000_000) return undefined
+    return { phase: data.phase, ...(typeof data.run_id === "string" ? { runId: data.run_id } : {}), movedSeconds: moved }
+  } catch {
+    return undefined
+  }
+}

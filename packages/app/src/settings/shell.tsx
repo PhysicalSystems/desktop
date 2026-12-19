@@ -48,6 +48,8 @@ import { settingsViewRedirect } from "./route"
 import { pageIcons } from "./pages"
 import { revealSettingsSearch } from "./search-reveal"
 import { ExtensionSettingsPages } from "@/runtime/extension/settings-page-view"
+import { UsageSettings } from "@/physicalsystems/usage-settings"
+import { useUsage } from "@/physicalsystems/usage"
 import "@/settings/settings.css"
 
 const GuiExtensionsSettings = import.meta.env.DEV
@@ -78,6 +80,8 @@ const experimentalTab = [
 const guiExtensionsTab = [
   { value: "gui-extensions", icon: pageIcons["gui-extensions"], label: "settings.guiExtensions.title" },
 ] as const
+
+const usageTab = [{ value: "usage", icon: pageIcons.usage, label: "physicalsystems.usage.title" }] as const
 
 const aboutTab = [{ value: "about", icon: pageIcons.about, label: "settings.tab.about" }] as const
 
@@ -268,6 +272,8 @@ function RootSettings() {
   const sourceDirectory = useSettingsDirectory(sourceServer)
   // Development builds list the built-in GUI extensions of this window.
   const guiExtensions = !!GuiExtensionsSettings && platform.platform === "desktop" && !window.api?.physicalSystems
+  // The account's usage credits, only where the Physical Systems account is part of the app.
+  const usage = useUsage()?.enabled
   createEffect(() => {
     const view = surface.view()
 
@@ -276,6 +282,8 @@ function RootSettings() {
     if (view.tab === "experimental" && !experimentalSettingsAvailable) surface.open("general")
 
     if (view.tab === "gui-extensions" && !guiExtensions) surface.open("general")
+
+    if (view.tab === "usage" && !usage) surface.open("general")
   })
 
   const addServer = () =>
@@ -323,6 +331,7 @@ function RootSettings() {
       ? [{ items: experimentalTab.map((item) => ({ ...item, label: language.t(item.label) })) }]
       : []),
     ...(guiExtensions ? [{ items: guiExtensionsTab.map((item) => ({ ...item, label: language.t(item.label) })) }] : []),
+    ...(usage ? [{ items: usageTab.map((item) => ({ ...item, label: language.t(item.label) })) }] : []),
     { items: aboutTab.map((item) => ({ ...item, label: language.t(item.label) })) },
   ])
 
@@ -376,6 +385,11 @@ function RootSettings() {
           <Suspense>
             <GuiExtensionsSettings />
           </Suspense>
+        </Tabs.Content>
+      )}
+      {usage && (
+        <Tabs.Content value="usage" class="settings-panel">
+          <UsageSettings />
         </Tabs.Content>
       )}
       <Tabs.Content value="about" class="settings-panel settings-about">
