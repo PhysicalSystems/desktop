@@ -137,6 +137,38 @@
   background: var(--background-base);
   z-index: 20;
 }
+.ps-shared-update > span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ps-shared-update > small {
+  color: var(--text-weak);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.ps-shared-update[data-tone="accent"] {
+  position: relative;
+  color: var(--v2-text-text-accent, var(--text-interactive-base));
+}
+/* The title bar's Update colour, so both controls read as one signal. */
+.ps-shared-update[data-tone="accent"]:not(:disabled)::after {
+  content: "";
+  flex: 0 0 7px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--v2-icon-icon-accent, var(--icon-interactive-base));
+}
+.ps-native-conversations[data-sidebar-open="false"] .ps-shared-update[data-tone="accent"]::after {
+  position: absolute;
+  top: 6px;
+  right: 7px;
+}
+.ps-shared-update[data-tone="attention"] {
+  color: var(--text-critical-base);
+}
 .ps-shared-account {
   position: relative;
 }

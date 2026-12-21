@@ -8,6 +8,13 @@ hands installation to the operating system after owned services have stopped.
 There is no automatic download or install on quit. Versions without this feature
 need one manual installer upgrade before the button becomes available.
 
+The title-bar button appears only while a newer release is selected. The Workcells
+sidebar therefore keeps a permanent **Check for updates** entry beside Settings. It
+names the installed version, runs the same check, and turns into **Update to
+<version>** when one is available, using the shared updater action throughout. On
+an installation that cannot update itself (AppImage, development build, other
+architectures) the entry opens the public download page instead.
+
 The preview adapter uses the shared OpenCode-derived controller and pinned
 `electron-updater` download machinery. It accepts only a newer public preview
 selection marked as an unsigned Windows preview. Stable releases, candidates, development builds, AppImages, macOS and
