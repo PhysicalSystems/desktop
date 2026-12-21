@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-import { updaterAction } from "../components/updater-action"
 import type { UpdaterState } from "../updater"
 
 export const appDownloadPage = "https://physicalsystems.ai/download"
@@ -26,12 +25,14 @@ export type AppUpdateEntry = {
   message?: string
 }
 
-/** What the always-present update entry shows for an updater state. The shared
- * updater action stays the only authority on which operation a click starts. */
+/** What the always-present update entry shows for an updater state. A click runs
+ * the shared updater action, which stays the only authority on which operation
+ * starts; `run` only says whether that action has one. This module stays free of
+ * that action's imports so it can be tested without a JSX runtime. */
 export function appUpdate(state: UpdaterState, version?: string): AppUpdateEntry {
   // An installation that cannot update itself still gets a way to the newest installer.
   if (state.status === "disabled") return { label: "physicalsystems.update.check", run: "manual", version }
-  const run = updaterAction(state).run ? ("updater" as const) : undefined
+  const run = "updater" as const
   switch (state.status) {
     case "checking":
       return { label: "settings.updates.action.checking", busy: true, version }
@@ -52,7 +53,7 @@ export function appUpdate(state: UpdaterState, version?: string): AppUpdateEntry
     case "blocked":
       return {
         label: state.recoverable ? "settings.updates.action.recover" : "settings.updates.action.attention",
-        run,
+        run: state.recoverable ? run : undefined,
         tone: "attention",
         message: state.message,
       }

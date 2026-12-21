@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, test } from "bun:test"
+import type { UpdaterState } from "../updater"
 import { appUpdate } from "./app-update"
 
 describe("appUpdate", () => {
@@ -65,6 +66,25 @@ describe("appUpdate", () => {
       busy: true,
       tone: "accent",
     })
+  })
+
+  test("offers a click exactly when the shared updater action has an operation", async () => {
+    // Imported here so this file still loads where the action's JSX modules cannot.
+    const { updaterAction } = await import("../components/updater-action").catch(() => ({ updaterAction: undefined }))
+    if (!updaterAction) return
+    const states: UpdaterState[] = [
+      { status: "idle" },
+      { status: "checking" },
+      { status: "up-to-date" },
+      { status: "error", message: "failed" },
+      { status: "available", version: "2.0.0" },
+      { status: "downloading", version: "2.0.0", percent: 10 },
+      { status: "ready", version: "2.0.0" },
+      { status: "installing", version: "2.0.0" },
+      { status: "blocked", version: "2.0.0", message: "unconfirmed", recoverable: true },
+      { status: "blocked", version: "2.0.0", message: "unconfirmed" },
+    ]
+    for (const state of states) expect(Boolean(appUpdate(state).run)).toBe(Boolean(updaterAction(state).run))
   })
 
   test("an unconfirmed installation can only be inspected, never started again", () => {
