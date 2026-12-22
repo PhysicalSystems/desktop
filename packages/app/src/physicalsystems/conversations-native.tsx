@@ -5,6 +5,7 @@ import { useTheme } from "@opencode/ui/theme/context"
 import { useLanguage } from "../runtime/i18n/language"
 import { usePlatform } from "../runtime/platform/platform"
 import { CloudConversation } from "./cloud/conversation"
+import { AppUpdateButton } from "./app-update-button"
 import { cloudAccessDenied } from "./cloud/state"
 import { Icon } from "@opencode/ui/icon"
 import type { WorkcellAccountBridge, WorkcellAccountState } from "../../../physicalsystems/src/workcell-account-types"
@@ -447,6 +448,7 @@ export function NativeCloudConversations(props: {
             <Icon name="settings-gear" />
             <Show when={state.sidebarOpen}>{language.t("desktop.menu.settings")}</Show>
           </button>
+          <AppUpdateButton expanded={state.sidebarOpen} />
           <Show
             when={state.account?.status === "signed_in"}
             fallback={
