@@ -7,9 +7,18 @@ import { useLanguage } from "../runtime/i18n/language"
 import { usePlatform } from "../runtime/platform/platform"
 import { showToast } from "../shell/notifications/toast"
 import { useModelAccount } from "./model-account"
-import type { CompanyModelRelease, ModelDevice } from "../../../physicalsystems/src/model-account-types"
 
-function ModelMenu(props: ParentProps<{ label: string; trigger: JSX.Element; action: string; compact?: boolean }>) {
+function ModelMenu(
+  props: ParentProps<{
+    label: string
+    trigger: JSX.Element
+    action: string
+    compact?: boolean
+    /** A short list of rows instead of a form. */
+    list?: boolean
+    onOpen?: () => void
+  }>,
+) {
   const [state, setState] = createStore({ open: false, left: 0, offset: 0, above: true, height: 520 })
   let trigger: HTMLButtonElement | undefined
   let panel: HTMLDivElement | undefined
@@ -52,6 +61,7 @@ function ModelMenu(props: ParentProps<{ label: string; trigger: JSX.Element; act
         aria-haspopup="dialog"
         aria-expanded={state.open}
         onClick={() => {
+          if (!state.open) props.onOpen?.()
           const rect = trigger!.getBoundingClientRect()
           const above = rect.top >= 300 || rect.top > window.innerHeight - rect.bottom
           setState({
@@ -73,6 +83,7 @@ function ModelMenu(props: ParentProps<{ label: string; trigger: JSX.Element; act
           <div
             ref={panel}
             class="ps-model-menu"
+            classList={{ "ps-model-list": props.list }}
             role="dialog"
             aria-label={props.label}
             style={{
@@ -218,169 +229,95 @@ export function ModelAccountMenu(props: { expanded: boolean }) {
   )
 }
 
+/** The released robot models of the account, newest first. Choosing one only records the choice. */
 export function RobotModelPicker() {
   const account = useModelAccount()
   const language = useLanguage()
+  const [state, setState] = createStore({ notes: false })
+  const versions = () => account?.state.snapshot?.versions ?? []
   const selected = createMemo(() => {
     const value = account?.state.snapshot?.selection
-    if (value?.kind === "company") {
-      const release = account?.state.snapshot?.releases.find((item) => item.releaseId === value.releaseId)
-      return release ? `${release.modelId} · ${release.version}` : undefined
-    }
-    if (value?.kind === "generic") return account?.state.snapshot?.generic.find((item) => item.id === value.id)?.name
+    return value?.kind === "version" ? versions().find((version) => version.id === value.id) : undefined
   })
   return (
     <Show when={account?.enabled}>
       <ModelMenu
         compact
+        list
         action="prompt-robot-model"
         label={language.t("physicalsystems.models.choose")}
+        onOpen={() => {
+          setState("notes", false)
+          void account!.refresh()
+        }}
         trigger={
           <>
-            <span>{selected() ?? language.t("physicalsystems.models.label")}</span>
+            <span>{selected()?.displayName ?? language.t("physicalsystems.models.label")}</span>
             <Icon name="chevron-down" />
           </>
         }
       >
-        <strong>{language.t("physicalsystems.models.choose")}</strong>
-        <p class="ps-model-muted">{language.t("physicalsystems.models.referenceOnly")}</p>
-        <AccountError />
-        <CompanyChoice />
-        <h3>{language.t("physicalsystems.models.company")}</h3>
         <Show
           when={account!.state.snapshot?.status === "signed_in"}
-          fallback={<p>{language.t("physicalsystems.models.signInHelp")}</p>}
+          fallback={
+            <div class="ps-model-signed-out">
+              <p>{language.t("physicalsystems.models.signedOut")}</p>
+              <button disabled={account!.state.pending} onClick={() => void account!.signIn()}>
+                {language.t("physicalsystems.account.signIn")}
+              </button>
+            </div>
+          }
         >
+          <AccountError />
           <Show
-            when={account!.state.snapshot!.releases.length}
-            fallback={<p>{language.t("physicalsystems.models.noReleases")}</p>}
+            when={versions()[0]}
+            fallback={<p class="ps-model-empty">{language.t("physicalsystems.models.none")}</p>}
           >
-            <For each={account!.state.snapshot!.releases}>
-              {(release) => (
-                <div class="ps-model-option">
-                  <button
-                    disabled={account!.state.pending}
-                    aria-pressed={
-                      account!.state.snapshot?.selection?.kind === "company" &&
-                      (account!.state.snapshot.selection as { releaseId: string }).releaseId === release.releaseId
-                    }
-                    onClick={() =>
-                      void account!.select({
-                        kind: "company",
-                        companyId: account!.state.snapshot!.companyId!,
-                        releaseId: release.releaseId,
-                        manifestSha256: release.manifestSha256,
-                      })
-                    }
-                  >
-                    {release.modelId} · {release.version}
-                  </button>
-                  <p class="ps-model-muted">
-                    {language.t("physicalsystems.models.signature")} ·{" "}
-                    {language.t(
-                      release.evaluation.kind === "supervised"
-                        ? "physicalsystems.models.supervised"
-                        : "physicalsystems.models.offline",
+            {(newest) => (
+              <>
+                <div class="ps-model-versions" role="group" aria-label={language.t("physicalsystems.models.choose")}>
+                  <For each={versions()}>
+                    {(version) => (
+                      <button
+                        class="ps-model-row"
+                        aria-pressed={selected()?.id === version.id}
+                        disabled={account!.state.pending}
+                        onClick={() => void account!.select({ kind: "version", id: version.id, pinned: false })}
+                      >
+                        <span>{version.displayName}</span>
+                        <Show when={selected()?.id === version.id}>
+                          <Icon name="check-small" />
+                        </Show>
+                      </button>
                     )}
-                  </p>
-                  <p class="ps-model-muted">
-                    {release.compatibility.runtime} · {release.compatibility.robotType} ·{" "}
-                    {release.compatibility.platform}
-                  </p>
-                  <ModelReadiness release={release} devices={account!.state.snapshot!.devices} />
+                  </For>
                 </div>
-              )}
-            </For>
+                <hr />
+                <button
+                  class="ps-model-row"
+                  aria-expanded={state.notes}
+                  onClick={() => setState("notes", !state.notes)}
+                >
+                  <span>{language.t("physicalsystems.models.whatsNew")}</span>
+                  <span class="ps-model-muted">{newest().version.replace(/^v/, "")}</span>
+                  <Icon name="chevron-right" />
+                </button>
+                <Show when={state.notes}>
+                  <section class="ps-model-notes" aria-label={language.t("physicalsystems.models.whatsNew")}>
+                    <strong>{newest().displayName}</strong>
+                    <span class="ps-model-muted">
+                      {new Date(newest().approvedAt).toLocaleDateString(language.intl(), { dateStyle: "medium" })}
+                    </span>
+                    <ul>
+                      <For each={newest().releaseNotes}>{(note) => <li>{note}</li>}</For>
+                    </ul>
+                  </section>
+                </Show>
+              </>
+            )}
           </Show>
         </Show>
-        <h3>{language.t("physicalsystems.models.generic")}</h3>
-        <Show
-          when={account!.state.snapshot?.generic.length}
-          fallback={<p>{language.t("physicalsystems.models.catalogUnavailable")}</p>}
-        >
-          <For each={account!.state.snapshot!.generic}>
-            {(model) => (
-              <div class="ps-model-option">
-                <button
-                  disabled={account!.state.pending}
-                  aria-pressed={
-                    account!.state.snapshot?.selection?.kind === "generic" &&
-                    (account!.state.snapshot.selection as { id: string }).id === model.id
-                  }
-                  onClick={() =>
-                    void account!.select({ kind: "generic", id: model.id, revision: model.source.revision })
-                  }
-                >
-                  {model.name}
-                </button>
-                <p class="ps-model-muted">{language.t("physicalsystems.models.trainingBase")}</p>
-                <code>
-                  {model.source.repoId} · {model.source.revision.slice(0, 12)}
-                </code>
-              </div>
-            )}
-          </For>
-        </Show>
-        <div class="ps-model-actions">
-          <button disabled={account!.state.pending} onClick={() => void account!.refresh()}>
-            {language.t("physicalsystems.account.refresh")}
-          </button>
-          <button
-            disabled={account!.state.pending || !account!.state.snapshot?.selection}
-            onClick={() => void account!.select(null)}
-          >
-            {language.t("physicalsystems.models.clear")}
-          </button>
-        </div>
       </ModelMenu>
-    </Show>
-  )
-}
-
-function ModelReadiness(props: { release: CompanyModelRelease; devices: ModelDevice[] }) {
-  const language = useLanguage()
-  const compatible = createMemo(() =>
-    props.devices.filter(
-      (device) =>
-        !device.revoked &&
-        Date.parse(device.expiresAt) > Date.now() &&
-        (["runtime", "platform", "robotType", "configurationSha256"] as const).every(
-          (key) => device.compatibility[key] === props.release.compatibility[key],
-        ),
-    ),
-  )
-  return (
-    <Show
-      when={compatible().length}
-      fallback={<p class="ps-model-muted">{language.t("physicalsystems.models.noCompatibleDevice")}</p>}
-    >
-      <For each={compatible()}>
-        {(device) => {
-          const reported = () =>
-            device.lastReport &&
-            Date.now() - Date.parse(device.lastReport.createdAt) < 300_000 &&
-            Date.parse(device.lastReport.createdAt) <= Date.now()
-          const staged = () =>
-            device.staged?.releaseId === props.release.releaseId &&
-            device.staged.manifestSha256 === props.release.manifestSha256
-          return (
-            <p class="ps-model-muted">
-              {language.t("physicalsystems.models.deviceStatus", {
-                name: device.name,
-                status: language.t(
-                  !reported()
-                    ? "physicalsystems.models.statusUnknown"
-                    : device.lastReport?.status === "failed"
-                      ? "physicalsystems.models.statusFailed"
-                      : staged()
-                        ? "physicalsystems.models.statusStaged"
-                        : "physicalsystems.models.statusNotStaged",
-                ),
-              })}
-            </p>
-          )
-        }}
-      </For>
     </Show>
   )
 }

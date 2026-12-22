@@ -117,6 +117,11 @@ function setup() {
       if (path === "/api/model-delivery/desktop/companies") return Response.json({ companies: [] })
       if (path === "/api/model-delivery/catalog") return Response.json({ models: [] })
       if (path === "/api/workcells") return Response.json({ workcells: [] })
+      // The model view reads the account's version list; a list with nothing in it is enough here.
+      if (path === "/api/model-delivery/desktop/versions")
+        return Response.json({ reached: `${init?.method} ${path}`, versions: [] })
+      if (path.startsWith("/api/usage/") || path.endsWith("/versions"))
+        return Response.json({ reached: `${init?.method} ${path}` })
       throw new Error(`Unexpected route ${path}`)
     }) as typeof fetch,
   }
@@ -178,8 +183,39 @@ test("one browser sign-in persists its proof before exchange and projects no tok
       ["POST", "/api/workcells/w/conversations/c/prompts", { text: "run" }],
       ["GET", "https://attacker.invalid", undefined],
       ["POST", "/api/model-delivery/desktop/companies", {}],
+      ["POST", "/api/model-delivery/desktop/companies/company-a/versions", undefined],
+      ["POST", "/api/model-delivery/desktop/versions", undefined],
+      ["GET", "/api/model-delivery/desktop/versions/v1", undefined],
+      ["GET", "/api/model-delivery/desktop/companies/company-a/versions/v1", undefined],
+      ["POST", "/api/usage/grants", { requestId: "8f6f1f0e-1c1d-4a57-9f3e-0c5b2d6a7e10", email: "a@example.invalid" }],
+      ["GET", "/api/usage/summary", undefined],
+      ["POST", "/api/usage/desktop/summary", undefined],
+      ["POST", "/api/usage/desktop/sessions", { requestId: "not-a-request-id", label: "Norbert 1.2" }],
+      ["POST", "/api/usage/desktop/sessions", { requestId: "8f6f1f0e-1c1d-4a57-9f3e-0c5b2d6a7e10", label: "" }],
+      [
+        "POST",
+        "/api/usage/desktop/sessions",
+        { requestId: "8f6f1f0e-1c1d-4a57-9f3e-0c5b2d6a7e10", label: "Norbert 1.2", credits: 5 },
+      ],
+      ["POST", "/api/usage/desktop/sessions/session-a/report", { seconds: 600 }],
+      ["POST", "/api/usage/desktop/sessions/../grants/report", undefined],
+      ["DELETE", "/api/usage/desktop/sessions/session-a", undefined],
     ])
       await expect(account.request(method, path, body)).rejects.toThrow("INVALID_WORKCELL_REQUEST")
+    for (const [method, path, body] of [
+      ["GET", "/api/model-delivery/desktop/companies/company-a/versions", undefined],
+      ["GET", "/api/model-delivery/desktop/versions", undefined],
+      ["GET", "/api/usage/meta", undefined],
+      ["GET", "/api/usage/desktop/summary", undefined],
+      [
+        "POST",
+        "/api/usage/desktop/sessions",
+        { requestId: "8f6f1f0e-1c1d-4a57-9f3e-0c5b2d6a7e10", label: "Norbert 1.2" },
+      ],
+      ["POST", "/api/usage/desktop/sessions/session-a/report", undefined],
+      ["POST", "/api/usage/desktop/sessions/session-a/end", undefined],
+    ])
+      await expect(account.request(method, path, body)).resolves.toMatchObject({ reached: `${method} ${path}` })
     expect(fixture.calls.filter((item) => item.path.endsWith("/browser/exchange"))).toHaveLength(1)
   } finally {
     account.dispose()

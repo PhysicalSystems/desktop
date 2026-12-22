@@ -12,6 +12,7 @@ import type {
   ModelDevice,
   ModelIdentity,
   RobotModelSelection,
+  RobotModelVersion,
 } from "./model-account-types"
 
 export const MODEL_ACCOUNT_ORIGIN = "https://physicalsystems.ai"
@@ -64,6 +65,7 @@ export function createModelAccount(input: Input) {
     releases: [],
     devices: [],
     generic: [],
+    versions: [],
     selection: null,
     pending: null,
     checkedAt: null,
@@ -103,6 +105,7 @@ export function createModelAccount(input: Input) {
       companyId: null,
       releases: [],
       devices: [],
+      versions: [],
       selection: null,
       checkedAt: null,
     })
@@ -199,6 +202,54 @@ export function createModelAccount(input: Input) {
     )
       state.selection = null
   }
+  /** Every version the account may use, newest first, each id once. The service lists them in one answer: what was
+   * pushed to every desktop and what the account's companies were given. A service without that list (it answers
+   * 403 or 404) is read company by company. */
+  async function loadVersions(companies: ModelCompany[], token: string) {
+    const older = (error: unknown) =>
+      (error instanceof AccountFailure && error.code === "ACCESS_REVOKED") ||
+      (error instanceof Error && [403, 404].includes(Number((error as { status?: unknown }).status)))
+    const all = await request("/desktop/versions", { token }).then(
+      (result) => [list(result.versions).map(readVersion)],
+      (error: unknown) => {
+        if (older(error)) return undefined
+        throw error
+      },
+    )
+    const lists =
+      all ??
+      (await Promise.all(
+        companies.map(async (company) =>
+          list(
+            (await request(`/desktop/companies/${encodeURIComponent(company.id)}/versions`, { token })).versions,
+          ).map(readVersion),
+        ),
+      ))
+    return lists
+      .flat()
+      .filter((version, index, all) => all.findIndex((item) => item.id === version.id) === index)
+      .sort((a, b) => Date.parse(b.approvedAt) - Date.parse(a.approvedAt))
+  }
+  /** The newest version of a model is used unless the user pinned an older one that still exists. */
+  function followVersions() {
+    const newest = state.versions[0]
+    if (!newest) {
+      if (state.selection?.kind === "version") state.selection = null
+      return
+    }
+    const selection = state.selection?.kind === "version" ? state.selection : undefined
+    const selected = selection && state.versions.find((version) => version.id === selection.id)
+    if (!selection || !selected) {
+      state.selection = { kind: "version", id: newest.id, pinned: false }
+      return
+    }
+    if (selection.pinned) return
+    state.selection = {
+      kind: "version",
+      id: state.versions.find((version) => version.modelId === selected.modelId)!.id,
+      pinned: false,
+    }
+  }
   async function refresh(sharedVerified = false) {
     if (attempt || disposed) return snapshot()
     const ticket = begin()
@@ -272,6 +323,10 @@ export function createModelAccount(input: Input) {
       state.devices = []
       if (state.companyId) await loadCompany(state.companyId, ticket)
       if (!current(ticket)) return snapshot()
+      const versions = await loadVersions(companies, session.token)
+      if (!current(ticket)) return snapshot()
+      state.versions = versions
+      followVersions()
       if (
         state.selection?.kind === "generic" &&
         !generic.some(
@@ -420,7 +475,8 @@ export function createModelAccount(input: Input) {
   }
   async function company(id: string) {
     const ticket = begin()
-    state.selection = null
+    // A robot model version belongs to the account, not to the company shown in the account menu.
+    if (state.selection?.kind !== "version") state.selection = null
     state.companyId = null
     state.releases = []
     state.devices = []
@@ -461,14 +517,28 @@ export function createModelAccount(input: Input) {
       state.error = "INVALID_SELECTION"
       return publish()
     }
-    state.selection = selection
+    const version = selection?.kind === "version" ? state.versions.find((item) => item.id === selection.id) : undefined
+    if (selection?.kind === "version" && (state.status !== "signed_in" || !version)) {
+      state.error = "INVALID_SELECTION"
+      return publish()
+    }
+    // Whether a choice is pinned follows from the list, never from the caller.
+    state.selection = version
+      ? {
+          kind: "version",
+          id: version.id,
+          pinned: state.versions.find((item) => item.modelId === version.modelId)!.id !== version.id,
+        }
+      : selection
+    const chosen = state.selection
     try {
       await save()
       if (!current(ticket)) return snapshot()
       state.error = null
     } catch {
       if (!current(ticket)) return snapshot()
-      state.selection = null
+      // A version stays chosen for this run even when it could not be stored: there is always one in use.
+      state.selection = chosen?.kind === "version" ? chosen : null
       state.error = "SECURE_STORE_UNAVAILABLE"
     }
     return current(ticket) ? publish() : snapshot()
@@ -643,8 +713,32 @@ function readGeneric(value: unknown): GenericRobotModel {
     description: string(item.description),
   }
 }
+function readVersion(value: unknown): RobotModelVersion {
+  const item = object(value)
+  const notes = list(item.releaseNotes)
+  if (notes.length > 50) throw new AccountFailure("INVALID_RESPONSE")
+  return {
+    id: string(item.id),
+    modelId: string(item.modelId),
+    version: label(item.version),
+    displayName: label(item.displayName),
+    title: label(item.title),
+    releaseNotes: notes.map((note) => {
+      if (typeof note !== "string" || note.length > 500) throw new AccountFailure("INVALID_RESPONSE")
+      return note.replace(/[\u0000-\u001f\u007f]+/g, " ").trim()
+    }),
+    approvedAt: date(item.approvedAt),
+  }
+}
+/** A short name shown as text. */
+function label(value: unknown) {
+  const text = string(value)
+  if (text.length > 120 || /[\u0000-\u001f\u007f]/.test(text)) throw new AccountFailure("INVALID_RESPONSE")
+  return text
+}
 function readSelection(value: unknown): RobotModelSelection {
   const item = object(value)
+  if (item.kind === "version") return { kind: "version", id: string(item.id), pinned: item.pinned === true }
   if (item.kind === "company")
     return {
       kind: "company",

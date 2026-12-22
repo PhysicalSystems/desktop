@@ -29,6 +29,8 @@ export const showToast = (notice: { title: string; description: string }) => por
 // Settings itself is exercised by the full Chromium appearance fixture. This
 // project-flow fixture observes the app-command boundary without loading it.
 export const useSettingsCommand = () => () => document.dispatchEvent(new CustomEvent("fixture:settings-open"))
+export const useSettingsDialog = (tab?: string) => () =>
+  document.dispatchEvent(new CustomEvent("fixture:settings-open", { detail: tab }))
 const connection = { type: "http-base", key: "sidecar" }
 export const ServerConnection = {
   Key: { make: (key: string) => key },

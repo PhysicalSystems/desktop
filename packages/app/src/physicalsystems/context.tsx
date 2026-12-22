@@ -4,6 +4,7 @@ import { createStore, reconcile } from "solid-js/store"
 import { useLanguage } from "../runtime/i18n/language"
 import { acceptsSnapshot } from "./state"
 import { ModelAccountProvider } from "./model-account"
+import { UsageProvider } from "./usage"
 import type { PhysicalCommand, PhysicalScope, PhysicalSnapshot, PhysicalSystemsBridge } from "./types"
 
 export function createPhysicalSystems(
@@ -160,7 +161,7 @@ export function PhysicalSystemsProvider(props: ParentProps<{ bridge?: PhysicalSy
   return (
     <Context.Provider value={controller}>
       <ModelAccountProvider bridge={(props.bridge ?? window.api?.physicalSystems)?.models}>
-        {props.children}
+        <UsageProvider bridge={(props.bridge ?? window.api?.physicalSystems)?.usage}>{props.children}</UsageProvider>
       </ModelAccountProvider>
     </Context.Provider>
   )

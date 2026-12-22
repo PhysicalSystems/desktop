@@ -19,6 +19,7 @@ import { usePhysicalSystems } from "./context"
 import { PhysicalPanel } from "./panel"
 import { LeLabCameras } from "./lelab-cameras"
 import { ModelAccountMenu } from "./robot-model-picker"
+import { UsageGauge } from "./usage-gauge"
 import { NativeCloudConversations } from "./conversations-native"
 import { MigrationHistory } from "./migration"
 import { ProjectCredentials } from "./credentials"
@@ -601,7 +602,10 @@ function PhysicalWorkspace(props: ParentProps) {
               <Show when={physical.state.sidebarOpen}>{language.t("physicalsystems.shared.open")}</Show>
             </button>
           </Show>
-          <ModelAccountMenu expanded={physical.state.sidebarOpen} />
+          <div class="ps-account-row" data-collapsed={!physical.state.sidebarOpen}>
+            <ModelAccountMenu expanded={physical.state.sidebarOpen} />
+            <UsageGauge />
+          </div>
           <button
             type="button"
             class="ps-settings-button"
